@@ -1,0 +1,6 @@
+[submodule "src/slam/kiss_icp_localization"]
+	path = src/slam/kiss_icp_localization
+	url = https://github.com/freshleesh/kiss_icp_localization.git
+[submodule "tools/glim_mapping"]
+	path = tools/glim_mapping
+	url = https://github.com/freshleesh/glim_mapping.git
