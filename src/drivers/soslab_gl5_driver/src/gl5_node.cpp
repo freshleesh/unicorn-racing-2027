@@ -31,7 +31,8 @@ public:
     range_max_ = declare_parameter<double>("range_max", 25.0);
     reverse_ = declare_parameter<bool>("reverse", false);   // true if the scan comes out mirrored
     query_info_ = declare_parameter<bool>("query_info", false);  // log serial/FW/ethernet config at startup
-    // header.stamp = receive time + time_offset. Negative: the frame was measured before it arrived.
+    // header.stamp = receive time + time_offset = time of the FIRST beam (LaserScan convention).
+    // Negative: the frame was measured before it arrived.
     time_offset_ = declare_parameter<double>("time_offset", 0.0);
 
     pub_ = create_publisher<sensor_msgs::msg::LaserScan>(topic_, rclcpp::SensorDataQoS());
@@ -114,7 +115,10 @@ private:
     }
     last_stamp_ = now;
     msg->scan_time = static_cast<float>(scan_time_);
-    msg->time_increment = static_cast<float>(scan_time_ / static_cast<double>(n));
+    // Beams are measured in index order (angle_min first, verified 2026-11-06 floor-spin bag).
+    // One revolution = scan_time; the n published beams cover fov of 2*pi, so the beam spacing is
+    // scan_time * fov / (2*pi) / n (12.5 us at 40 Hz / 270 deg / 1500 beams).
+    msg->time_increment = static_cast<float>(scan_time_ * fov / (2.0 * M_PI) / static_cast<double>(n));
     msg->range_min = static_cast<float>(range_min_);
     msg->range_max = static_cast<float>(range_max_);
     msg->ranges.resize(n);

@@ -21,8 +21,11 @@
 #   Mid-360 internal IMU  : its gravity is 1.5 deg off the LiDAR floor normal (accel bias or IMU/LiDAR
 #                           misalignment); not used for roll/pitch.
 # TIME OFFSETS vs MicroStrain stamps (true = stamp + offset; 0.5 ms search, same rotate bag):
-#   GL-5 /scan     -33.4 ms  -> corrected in the driver (gl5.yaml time_offset)
-#   Mid-360 (IMU + LiDAR share the device clock)  -2.3 ms  -> not corrected (small)
+#   GL-5 /scan     -33.4 ms (scan centre) -> corrected in the driver; header = first beam
+#                  (receive - 42.8 ms), time_increment 12.5 us in index order (gl5.yaml)
+#   Mid-360 (IMU + LiDAR share the device clock)  -2.3 ms  -> not corrected in the driver;
+#                  per-point timestamps are on the same clock. For MicroStrain-based deskew,
+#                  shift Mid-360 point times by -2.3 ms (or MicroStrain by +2.3 ms).
 #   VESC IMU        -6.1 ms  -> not corrected (polled at 50 Hz, jittery; do not use for timing)
 # POSITIONS (rotation-only calibration cannot give these):
 #   imu_link: on top of the GL-5 -> x/y = GL-5, z 0.18 = APPROXIMATE (GL-5 top) -> MEASURE

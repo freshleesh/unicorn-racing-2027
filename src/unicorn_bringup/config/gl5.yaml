@@ -11,6 +11,9 @@
     range_min: 0.05
     range_max: 25.0
     reverse: false        # set true if left/right come out mirrored in RViz
-    # Stamp correction (2026-11-06, bag ~/bags/imu_calib/rotate_180643): scan-to-scan ICP yaw rate vs
-    # MicroStrain gyro on yaw-dominant motion -> frames are stamped 33.4 ms late (corr 0.999).
-    time_offset: -0.0334
+    # Stamp = FIRST beam time (LaserScan convention), in the MicroStrain time base (2026-11-06):
+    #   scan centre: scan-to-scan ICP yaw rate vs MicroStrain gyro (bag rotate_180643) -> receive - 33.4 ms
+    #   beam order : index order = time order, beam spacing 12.5 us, 18.8 ms for the 270 deg
+    #                (bag floorspin_184548: deskew leaves +0.1..0.2 deg vs +2.0 deg raw, reverse order +3.9)
+    #   first beam : centre - 9.4 ms -> receive - 42.8 ms
+    time_offset: -0.0428
