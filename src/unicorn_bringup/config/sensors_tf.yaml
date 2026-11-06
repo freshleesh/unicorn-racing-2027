@@ -1,0 +1,31 @@
+# Static transforms from base_link to every sensor frame.
+# Units: meters / radians. base_link = point on the FLOOR below the rear axle center
+# (REP-105: x forward, y left, z up).
+#
+# Calibration 2026-11-06 (GL-5 <-> Mid-360 scan matching, 2 stationary snapshots):
+#   Mid-360 floor plane : height 0.198-0.199 m, roll +0.64 deg, pitch +0.63-0.64 deg
+#   GL-5 vs Mid-360     : dx +0.085..0.088, dy +0.003..0.004, GL-5 0.140 m above floor,
+#                         yaw -0.91..-0.97 deg; 82-85 % of GL-5 points within 4 cm (mean 0.7 cm)
+# ASSUMPTIONS (matching only gives the sensors relative to each other and the floor):
+#   - gl5_laser x/y = old 2D-LiDAR mount (0.27, 0.0) from the rear axle  -> MEASURE to confirm
+#   - yaw reference = Mid-360 forward (Mid-360 yaw 0)
+#   - GL-5 roll/pitch = 0 (scan plane parallel to the floor)
+#
+# IMU calibration 2026-11-06 (bags ~/bags/imu_calib/static_180457 + rotate_180643, hand rotation on 3 axes):
+#   imu_link (MicroStrain): roll/pitch from its own static gravity (floor = level), yaw from gyro
+#                           alignment to the Mid-360 IMU -> mounted BACKWARDS (yaw 177.4 deg).
+#                           time offset vs Mid-360 IMU +2.5 ms, gyro fit residual 3.7 %
+#   vesc_imu              : rotation from gyro alignment to the MicroStrain (yaw 90.2 deg, matches the
+#                           old stack's +90). time offset -5 ms. Its accelerometer reads 4.4 deg off
+#                           vertical at rest -> do not trust VESC accel for tilt.
+#   Mid-360 internal IMU  : its gravity is 1.5 deg off the LiDAR floor normal (accel bias or IMU/LiDAR
+#                           misalignment); not used for roll/pitch.
+# POSITIONS (rotation-only calibration cannot give these):
+#   imu_link: on top of the GL-5 -> x/y = GL-5, z 0.18 = APPROXIMATE (GL-5 top) -> MEASURE
+#   vesc_imu: position NOT measured (0, 0, 0)
+parent: base_link
+transforms:
+  gl5_laser:   {x: 0.270, y: 0.000,  z: 0.140, roll: 0.0,    pitch: 0.0,     yaw: -0.0164}
+  livox_frame: {x: 0.184, y: -0.004, z: 0.199, roll: 0.0112, pitch: 0.0111,  yaw: 0.0}
+  imu_link:    {x: 0.270, y: 0.000,  z: 0.180, roll: 0.0167, pitch: -0.0035, yaw: 3.0955}
+  vesc_imu:    {x: 0.0,   y: 0.0,    z: 0.0,   roll: 0.0166, pitch: -0.0143, yaw: 1.5748}

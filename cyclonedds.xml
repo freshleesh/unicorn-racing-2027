@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- Copied from unicorn_ws_backup: localhost + car WiFi, multicast only for discovery. -->
+<CycloneDDS xmlns="https://cdds.io/config">
+    <Domain id="any">
+        <General>
+            <Interfaces>
+                <NetworkInterface address="127.0.0.1" multicast="true"/>
+                <NetworkInterface name="wlp87s0f0" multicast="true" presence_required="false"/>
+            </Interfaces>
+            <AllowMulticast>spdp</AllowMulticast>
+        </General>
+        <Discovery>
+            <ParticipantIndex>none</ParticipantIndex>
+        </Discovery>
+        <Internal>
+            <SocketReceiveBufferSize min="default"/>
+            <SocketSendBufferSize min="default"/>
+        </Internal>
+    </Domain>
+</CycloneDDS>

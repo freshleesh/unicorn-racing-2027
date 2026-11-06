@@ -1,0 +1,14 @@
+# MicroStrain (LORD) IMU. Overrides on top of the driver's default params.yml.
+# Topics (namespace /microstrain): imu/data, imu/data_raw, ekf/status.
+/**:
+  ros__parameters:
+    port: "/dev/serial/by-id/usb-Lord_Microstrain_Lord_Inertial_Sensor_0000_6253.153089-if00"
+    baudrate: 115200          # ignored by the USB virtual COM port
+    frame_id: "imu_link"
+    use_enu_frame: true
+    timestamp_source: 0       # ROS receive time: same clock as the other sensors
+    tf_mode: 0                # no dynamic TF from the device
+    publish_mount_to_frame_id_transform: false   # base_link -> imu_link comes from sensors_tf.yaml
+    imu_data_raw_rate: 100
+    imu_data_rate: 100
+    filter_human_readable_status_data_rate: 1

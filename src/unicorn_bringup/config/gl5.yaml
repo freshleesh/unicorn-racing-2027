@@ -1,0 +1,13 @@
+# SOSLAB GL-5 2D LiDAR (soslab_gl5_driver/gl5_node) on the USB-C LAN adapter (enxc84d44290079, 10.110.1.3/24).
+/**:
+  ros__parameters:
+    sensor_ip: "10.110.1.2"
+    sensor_port: 2000
+    pc_ip: "10.110.1.3"
+    pc_port: 3000
+    frame_id: "gl5_laser"
+    topic: "/scan"
+    fov_deg: 270.0
+    range_min: 0.05
+    range_max: 25.0
+    reverse: false        # set true if left/right come out mirrored in RViz

@@ -1,0 +1,34 @@
+# VESC driver + ackermann <-> VESC conversion + wheel odometry.
+# Values copied from unicorn_ws_backup stack_master/config/CAR/vehicle_config.yaml (2026-11-06).
+# All three nodes run in the /vesc namespace.
+/**:
+  ros__parameters:
+    # Stable device path (ttyACM numbering changes between boots: the MicroStrain IMU is also ttyACM*).
+    port: "/dev/serial/by-id/usb-STMicroelectronics_ChibiOS_RT_Virtual_COM_Port_304-if00"
+
+    # --- driver limits ---
+    brake_max: 200000.0
+    brake_min: -20000.0
+    current_max: 100.0
+    current_min: 0.0
+    duty_cycle_max: 0.0
+    duty_cycle_min: 0.0
+    position_max: 0.0
+    position_min: 0.0
+    servo_max: 1.0
+    servo_min: 0.2526
+    speed_max: 23250.0
+    speed_min: -23250.0
+
+    # --- calibration (speed [m/s] -> ERPM, steering [rad] -> servo [0..1]) ---
+    speed_to_erpm_gain: 7200.0
+    speed_to_erpm_offset: 0.0
+    steering_angle_to_servo_gain: -1.2135
+    steering_angle_to_servo_offset: 0.6263
+
+    # --- wheel odometry (vesc_to_odom) ---
+    wheelbase: 0.33
+    odom_frame: "odom"
+    base_frame: "base_link"
+    publish_tf: false
+    use_servo_cmd_to_calc_angular_velocity: true
