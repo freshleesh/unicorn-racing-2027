@@ -31,6 +31,8 @@ public:
     range_max_ = declare_parameter<double>("range_max", 25.0);
     reverse_ = declare_parameter<bool>("reverse", false);   // true if the scan comes out mirrored
     query_info_ = declare_parameter<bool>("query_info", false);  // log serial/FW/ethernet config at startup
+    // header.stamp = receive time + time_offset. Negative: the frame was measured before it arrived.
+    time_offset_ = declare_parameter<double>("time_offset", 0.0);
 
     pub_ = create_publisher<sensor_msgs::msg::LaserScan>(topic_, rclcpp::SensorDataQoS());
   }
@@ -100,7 +102,7 @@ private:
     const size_t n = depth.size();
 
     auto msg = std::make_unique<sensor_msgs::msg::LaserScan>();
-    msg->header.stamp = now;
+    msg->header.stamp = now + rclcpp::Duration::from_seconds(time_offset_);
     msg->header.frame_id = frame_id_;
     const double fov = fov_deg_ * M_PI / 180.0;
     msg->angle_min = static_cast<float>(-fov / 2.0);
@@ -134,6 +136,7 @@ private:
   double fov_deg_, range_min_, range_max_;
   bool reverse_;
   bool query_info_;
+  double time_offset_;
   double scan_time_ = 1.0 / 15.0;
   rclcpp::Time last_stamp_{0, 0, RCL_ROS_TIME};
   std::shared_ptr<soslab::Lidar> lidar_;

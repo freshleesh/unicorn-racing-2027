@@ -11,3 +11,6 @@
     range_min: 0.05
     range_max: 25.0
     reverse: false        # set true if left/right come out mirrored in RViz
+    # Stamp correction (2026-11-06, bag ~/bags/imu_calib/rotate_180643): scan-to-scan ICP yaw rate vs
+    # MicroStrain gyro on yaw-dominant motion -> frames are stamped 33.4 ms late (corr 0.999).
+    time_offset: -0.0334
