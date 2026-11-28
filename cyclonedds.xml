@@ -1,20 +1,45 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<!-- Copied from unicorn_ws_backup: localhost + car WiFi, multicast only for discovery. -->
+<!-- UNICORN car DDS, split 2026-11-23:
+     domain 14 (ROS_DOMAIN_ID=14, everything on the car): localhost ONLY. Nothing on the car ever sends over WiFi, so a slow
+       WiFi link or a remote viewer can never block a sensor driver / localization / controller (GL-5 gaps at the U-turn).
+     domain 15: WiFi, only the unicorn_bridge process (car <-> laptop relay, ~/unicorn_ws/tools/unicorn_bridge.py) lives here.
+       Laptop RViz / panels use ROS_DOMAIN_ID=15.
+     ParticipantIndex auto = fixed unicast discovery ports: the laptop finds the car via <Peers> even when the AP drops multicast. -->
 <CycloneDDS xmlns="https://cdds.io/config">
+    <Domain id="14">
+        <General>
+            <Interfaces>
+                <NetworkInterface address="127.0.0.1" multicast="false"/>
+            </Interfaces>
+            <AllowMulticast>false</AllowMulticast>
+        </General>
+        <Discovery>
+            <ParticipantIndex>auto</ParticipantIndex>
+            <MaxAutoParticipantIndex>120</MaxAutoParticipantIndex>
+            <Peers><Peer address="127.0.0.1"/></Peers>
+            <!-- Non-standard port base: a machine on WiFi that (still) uses domain 14 with the default ports can't discover
+                 the car's nodes, so they never send to it (Cyclone 0.10 has no bind-to-interface option). -->
+            <Ports><Base>21400</Base></Ports>
+        </Discovery>
+        <Internal>
+            <SocketReceiveBufferSize min="26214400B"/>
+            <SocketSendBufferSize min="26214400B"/>
+        </Internal>
+    </Domain>
     <Domain id="any">
         <General>
             <Interfaces>
-                <NetworkInterface address="127.0.0.1" multicast="true"/>
-                <NetworkInterface name="wlp87s0f0" multicast="true" presence_required="false"/>
+                <NetworkInterface name="wlo1" multicast="true" presence_required="false"/>
             </Interfaces>
             <AllowMulticast>spdp</AllowMulticast>
         </General>
         <Discovery>
-            <ParticipantIndex>none</ParticipantIndex>
+            <ParticipantIndex>auto</ParticipantIndex>
+            <MaxAutoParticipantIndex>80</MaxAutoParticipantIndex>
         </Discovery>
         <Internal>
-            <SocketReceiveBufferSize min="default"/>
-            <SocketSendBufferSize min="default"/>
+            <SocketReceiveBufferSize min="26214400B"/>
+            <SocketSendBufferSize min="26214400B"/>
         </Internal>
     </Domain>
 </CycloneDDS>

@@ -1,7 +1,8 @@
 # Command gate: /drive (any controller, teleop, CLI) -> limits + timeout -> /vesc/ackermann_cmd
 /**:
   ros__parameters:
-    max_speed: 3.0          # [m/s]  |speed| is clamped to this
-    max_steering: 0.31      # [rad]  servo limits allow about +-0.308 rad
+    max_speed: 10.0         # [m/s]  |speed| is clamped to this
+    max_steering_left: 0.3100   # saved from RViz 2026-11-11 17:51
+    max_steering_right: 0.3100   # saved from RViz 2026-11-11 17:51
     timeout: 0.25           # [s]    no fresh /drive for this long -> publish speed 0
     rate: 50.0              # [Hz]   output rate to the VESC

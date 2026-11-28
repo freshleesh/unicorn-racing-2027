@@ -22,6 +22,7 @@ setup(
     entry_points={
         'console_scripts': [
             'cmd_gate = unicorn_bringup.cmd_gate:main',
+            'unicorn_manager = unicorn_bringup.unicorn_manager:main',
         ],
     },
 )

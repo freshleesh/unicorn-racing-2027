@@ -1,7 +1,7 @@
 """UNICORN low level: sensors + VESC + static TF + command gate.
 
     ros2 launch unicorn_bringup low_level.launch.py
-    ros2 launch unicorn_bringup low_level.launch.py use_mid360:=false
+    ros2 launch unicorn_bringup low_level.launch.py use_mid360:=true   (Mid-360 off by default since 2026-11-27)
 
 Topics
   /drive                      AckermannDriveStamped  <- send commands here
@@ -59,7 +59,8 @@ def generate_launch_description():
     args = [
         DeclareLaunchArgument('use_vesc', default_value='true', description='VESC driver + ackermann + odom + cmd_gate'),
         DeclareLaunchArgument('use_gl5', default_value='true', description='SOSLAB GL-5 2D LiDAR -> /scan'),
-        DeclareLaunchArgument('use_mid360', default_value='true', description='Livox Mid-360 -> /livox/lidar, /livox/imu'),
+        DeclareLaunchArgument('use_mid360', default_value='false',  # Mid-360 removed from the car 2026-11-27 (nuc14)
+                               description='Livox Mid-360 -> /livox/lidar, /livox/imu'),
         DeclareLaunchArgument('use_microstrain', default_value='true', description='MicroStrain IMU -> /microstrain/imu/data'),
     ]
 
