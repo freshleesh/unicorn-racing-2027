@@ -9,11 +9,16 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <sys/stat.h>
 
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/laser_scan.hpp>
 
 #include "Lidar.h"
+#include "soslab_diag.h"
 
 class GL5Node : public rclcpp::Node
 {
@@ -34,12 +39,18 @@ public:
     // header.stamp = receive time + time_offset = time of the FIRST beam (LaserScan convention).
     // Negative: the frame was measured before it arrived.
     time_offset_ = declare_parameter<double>("time_offset", 0.0);
+    // Diagnostics (2026-11-23): one CSV line per frame in <diag_dir>/gl5diag_<MMDD_HHMMSS>.csv ("" = off) and a
+    // WARN on every inter-frame gap > gap_warn_s, with the SDK counters over the gap (see soslab_diag.h).
+    diag_dir_ = declare_parameter<std::string>("diag_dir", "~/gl5diag");
+    gap_warn_s_ = declare_parameter<double>("gap_warn_s", 0.06);
+    open_diag();
 
     pub_ = create_publisher<sensor_msgs::msg::LaserScan>(topic_, rclcpp::SensorDataQoS());
   }
 
   ~GL5Node() override
   {
+    if (diag_) { std::fclose(diag_); diag_ = nullptr; }
     // Stop and disconnect first: unregistering while the SDK's receive thread is still
     // running makes it call an empty std::function (std::bad_function_call on shutdown).
     if (lidar_) {
@@ -98,6 +109,7 @@ private:
       return;
     }
     const auto now = this->now();
+    const auto t_cb0 = std::chrono::steady_clock::now();
     const auto & depth = f->depth[0];
     const bool has_int = !f->intensity.empty() && f->intensity[0].size() == depth.size();
     const size_t n = depth.size();
@@ -132,7 +144,44 @@ private:
                          : static_cast<float>(r);
       if (has_int) msg->intensities[i] = static_cast<float>(f->intensity[0][src]);
     }
+    const auto t_pub0 = std::chrono::steady_clock::now();
     pub_->publish(std::move(msg));
+    const auto t_pub1 = std::chrono::steady_clock::now();
+    log_frame(now, std::chrono::duration<double, std::milli>(t_pub0 - t_cb0).count(),
+              std::chrono::duration<double, std::milli>(t_pub1 - t_pub0).count());
+  }
+
+  void open_diag()
+  {
+    if (diag_dir_.empty()) return;
+    std::string d = diag_dir_;
+    if (d[0] == '~') { const char * h = std::getenv("HOME"); d = std::string(h ? h : "") + d.substr(1); }
+    ::mkdir(d.c_str(), 0775);
+    char ts[32]; std::time_t t = std::time(nullptr); std::strftime(ts, sizeof(ts), "%m%d_%H%M%S", std::localtime(&t));
+    const std::string fn = d + "/gl5diag_" + ts + ".csv";
+    diag_ = std::fopen(fn.c_str(), "w");
+    if (!diag_) { RCLCPP_WARN(get_logger(), "diag: cannot open %s", fn.c_str()); return; }
+    std::fprintf(diag_, "t,dt_ms,udp_rx,udp_q_drop,parse_err,frames,frame_q_drop,word,prep_ms,pub_ms,prev_pub_ms\n");
+    RCLCPP_INFO(get_logger(), "diag -> %s", fn.c_str());
+  }
+
+  // Called once per published frame (SDK callback thread).
+  void log_frame(const rclcpp::Time & now, double prep_ms, double pub_ms)
+  {
+    namespace D = soslab::diag;
+    const uint64_t rx = D::udp_rx, qd = D::udp_q_drop, pe = D::parse_err, fr = D::frames, fd = D::frame_q_drop;
+    const uint32_t w = D::last_word;
+    const double dt = diag_last_.nanoseconds() > 0 ? (now - diag_last_).seconds() : 0.0;
+    if (diag_) std::fprintf(diag_, "%.4f,%.1f,%lu,%lu,%lu,%lu,%lu,%u,%.2f,%.2f,%.2f\n", now.seconds(), dt * 1e3,
+                            (unsigned long)rx, (unsigned long)qd, (unsigned long)pe, (unsigned long)fr, (unsigned long)fd, w,
+                            prep_ms, pub_ms, prev_pub_ms_);
+    if (diag_ && ++diag_n_ % 40 == 0) std::fflush(diag_);
+    if (dt > gap_warn_s_) {
+      RCLCPP_WARN(get_logger(), "gap %.0f ms: udp_rx +%lu, udp_q_drop +%lu, parse_err +%lu, frames +%lu, frame_q_drop +%lu, "
+                  "word %u->%u, previous publish took %.1f ms", dt * 1e3, (unsigned long)(rx - p_rx_), (unsigned long)(qd - p_qd_),
+                  (unsigned long)(pe - p_pe_), (unsigned long)(fr - p_fr_), (unsigned long)(fd - p_fd_), p_w_, w, prev_pub_ms_);
+    }
+    diag_last_ = now; p_rx_ = rx; p_qd_ = qd; p_pe_ = pe; p_fr_ = fr; p_fd_ = fd; p_w_ = w; prev_pub_ms_ = pub_ms;
   }
 
   std::string sensor_ip_, pc_ip_, frame_id_, topic_;
@@ -141,6 +190,13 @@ private:
   bool reverse_;
   bool query_info_;
   double time_offset_;
+  std::string diag_dir_;
+  double gap_warn_s_ = 0.06;
+  std::FILE * diag_ = nullptr;
+  uint64_t diag_n_ = 0, p_rx_ = 0, p_qd_ = 0, p_pe_ = 0, p_fr_ = 0, p_fd_ = 0;
+  uint32_t p_w_ = 0;
+  double prev_pub_ms_ = 0.0;
+  rclcpp::Time diag_last_{0, 0, RCL_ROS_TIME};
   double scan_time_ = 1.0 / 15.0;
   rclcpp::Time last_stamp_{0, 0, RCL_ROS_TIME};
   std::shared_ptr<soslab::Lidar> lidar_;

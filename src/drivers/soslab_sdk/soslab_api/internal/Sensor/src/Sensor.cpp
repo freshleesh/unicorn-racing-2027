@@ -1,3 +1,4 @@
+#include "soslab_diag.h"
 #include "Sensor.h"
 #include <fstream>
 #include <iomanip>
@@ -55,7 +56,7 @@ void soslab::Sensor::consumePacket(const std::vector<uint8_t>& pkt)
 		std::cerr << "Invalid or unknown packet received. Stream data is expected.\n";
 		return;
 	default:
-		(void)parseStreamData(pkt);
+		if (!parseStreamData(pkt)) ++soslab::diag::parse_err;
 		return;
 	}
 }

@@ -1,3 +1,4 @@
+#include "soslab_diag.h"
 #include "GL5.h"
 
 #include <fstream>
@@ -485,7 +486,9 @@ bool soslab::GL5::parseStreamData(const std::vector<uint8_t>& packetData)
 
 	if (frameBuffer != nullptr)
 	{
-		frameBuffer->push(std::make_shared<FrameData>(frameData));
+		++soslab::diag::frames;
+		soslab::diag::last_word = payloadAccum_.size() >= 2 ? (payloadAccum_[0] | (payloadAccum_[1] << 8)) : 0;
+		if (!frameBuffer->push(std::make_shared<FrameData>(frameData))) ++soslab::diag::frame_q_drop;
 	}
 
 	assemFrame = false;

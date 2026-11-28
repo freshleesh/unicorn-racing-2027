@@ -73,6 +73,24 @@ VescToOdom::VescToOdom(const rclcpp::NodeOptions & options)
 
   publish_tf_ = declare_parameter("publish_tf", publish_tf_);
 
+  // Conversion parameters are live-tunable, same as ackermann_to_vesc.
+  param_cb_ = add_on_set_parameters_callback(
+    [this](const std::vector<rclcpp::Parameter> & params) {
+      rcl_interfaces::msg::SetParametersResult res;
+      res.successful = true;
+      for (const auto & p : params) {
+        const auto & n = p.get_name();
+        if (n == "speed_to_erpm_gain") {speed_to_erpm_gain_ = p.as_double();}
+        else if (n == "speed_to_erpm_offset") {speed_to_erpm_offset_ = p.as_double();}
+        else if (n == "steering_angle_to_servo_gain") {steering_to_servo_gain_ = p.as_double();}
+        else if (n == "steering_angle_to_servo_offset") {steering_to_servo_offset_ = p.as_double();}
+        else if (n == "wheelbase") {wheelbase_ = p.as_double();}
+        else {continue;}
+        RCLCPP_INFO(get_logger(), "%s = %.5f", n.c_str(), p.as_double());
+      }
+      return res;
+    });
+
   // create odom publisher
   odom_pub_ = create_publisher<Odometry>("odom", 10);
 

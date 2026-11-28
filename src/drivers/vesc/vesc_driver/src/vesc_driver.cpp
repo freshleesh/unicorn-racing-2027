@@ -103,6 +103,29 @@ VescDriver::VescDriver(const rclcpp::NodeOptions & options)
   servo_sub_ = create_subscription<Float64>(
     "commands/servo/position", rclcpp::QoS{10}, std::bind(&VescDriver::servoCallback, this, _1));
 
+  // servo limits live-tunable: hard range 0..1 (VESC servo output = 1.0..2.0 ms pulse)
+  param_cb_ = add_on_set_parameters_callback(
+    [this](const std::vector<rclcpp::Parameter> & params) {
+      rcl_interfaces::msg::SetParametersResult res;
+      res.successful = true;
+      double lo = servo_limit_.lower.value_or(0.0), hi = servo_limit_.upper.value_or(1.0);
+      bool touched = false;
+      for (const auto & p : params) {
+        if (p.get_name() == "servo_min") {lo = p.as_double(); touched = true;}
+        if (p.get_name() == "servo_max") {hi = p.as_double(); touched = true;}
+      }
+      if (!touched) {return res;}
+      if (lo < 0.0 || hi > 1.0 || lo >= hi) {
+        res.successful = false;
+        res.reason = "servo limits must satisfy 0 <= servo_min < servo_max <= 1";
+        return res;
+      }
+      servo_limit_.lower = lo;
+      servo_limit_.upper = hi;
+      RCLCPP_INFO(get_logger(), "servo limits: %.4f .. %.4f", lo, hi);
+      return res;
+    });
+
   // create a 50Hz timer, used for state machine & polling VESC telemetry
   timer_ = create_wall_timer(20ms, std::bind(&VescDriver::timerCallback, this));
 }

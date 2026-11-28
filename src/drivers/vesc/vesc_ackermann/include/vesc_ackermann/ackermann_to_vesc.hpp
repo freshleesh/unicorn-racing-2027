@@ -34,6 +34,9 @@
 #include <ackermann_msgs/msg/ackermann_drive_stamped.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <std_msgs/msg/float64.hpp>
+#include <std_msgs/msg/float64_multi_array.hpp>
+#include <geometry_msgs/msg/vector3_stamped.hpp>
+#include <vesc_msgs/msg/vesc_state_stamped.hpp>
 
 namespace vesc_ackermann
 {
@@ -58,6 +61,23 @@ private:
   rclcpp::Publisher<Float64>::SharedPtr erpm_pub_;
   rclcpp::Publisher<Float64>::SharedPtr servo_pub_;
   rclcpp::Subscription<AckermannDriveStamped>::SharedPtr ackermann_sub_;
+  // Motor override (RViz Longitudinal panel): current / brake / duty while fresh (< 0.25 s).
+  rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr motor_override_sub_;
+  rclcpp::Subscription<vesc_msgs::msg::VescStateStamped>::SharedPtr motor_state_sub_;
+  rclcpp::Publisher<Float64>::SharedPtr current_pub_, brake_pub_, duty_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr motor_override_applied_pub_;
+  std::vector<double> motor_override_;
+  rclcpp::Time motor_override_stamp_{0, 0, RCL_STEADY_TIME};
+  rclcpp::Clock motor_override_clock_{RCL_STEADY_TIME};
+  double wheel_speed_ = 0.0;
+  bool applyMotorOverride();
+  // live tuning of the conversion parameters (ros2 param set / RViz servo panel)
+  OnSetParametersCallbackHandle::SharedPtr param_cb_;
+  // Servo override (RViz ServoDirect panel): while fresh, servo = override, motor = 0.
+  rclcpp::Subscription<Float64>::SharedPtr servo_override_sub_;
+  double servo_override_ = 0.0;
+  rclcpp::Time servo_override_stamp_{0, 0, RCL_STEADY_TIME};
+  rclcpp::Clock steady_clock_{RCL_STEADY_TIME};
 
   // ROS callbacks
   void ackermannCmdCallback(const AckermannDriveStamped::SharedPtr cmd);

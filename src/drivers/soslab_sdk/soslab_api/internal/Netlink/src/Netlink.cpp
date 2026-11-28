@@ -1,3 +1,4 @@
+#include "soslab_diag.h"
 #include "Netlink.h"
 #include <thread>
 
@@ -362,7 +363,7 @@ void soslab::UDPNetlink::asycReceiver(const std::error_code& errorCode, std::siz
 
 		if (packetBuffer != nullptr)
 		{
-			packetBuffer->push(packet);
+			++soslab::diag::udp_rx; if (!packetBuffer->push(packet)) ++soslab::diag::udp_q_drop;
 		}
 		else
 		{

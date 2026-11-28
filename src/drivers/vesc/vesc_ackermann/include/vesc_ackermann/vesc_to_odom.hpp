@@ -79,6 +79,8 @@ private:
   // ROS callbacks
   void vescStateCallback(const VescStateStamped::SharedPtr state);
   void servoCmdCallback(const Float64::SharedPtr servo);
+  // live tuning of the conversion parameters (kept in sync with ackermann_to_vesc)
+  OnSetParametersCallbackHandle::SharedPtr param_cb_;
 };
 
 }  // namespace vesc_ackermann

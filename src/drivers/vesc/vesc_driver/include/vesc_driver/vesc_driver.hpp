@@ -104,6 +104,8 @@ private:
   rclcpp::SubscriptionBase::SharedPtr position_sub_;
   rclcpp::SubscriptionBase::SharedPtr servo_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
+  // servo_min / servo_max are live-tunable (RViz ServoDirect panel), hard range 0..1
+  OnSetParametersCallbackHandle::SharedPtr param_cb_;
 
   // driver modes (possible states)
   typedef enum
