@@ -1,0 +1,128 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Help Height: 0
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Background Color: 30; 30; 36
+    Fixed Frame: base_link
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid 1m
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 20
+      Color: 90; 90; 100
+      Reference Frame: <Fixed Frame>
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Show Names: true
+      Show Axes: true
+      Show Arrows: false
+      Marker Scale: 0.4
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Mid-360 /livox/lidar
+      Enabled: true
+      Topic:
+        Value: /livox/lidar
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        Depth: 5
+        History Policy: Keep Last
+      Style: Points
+      Size (Pixels): 2
+      Color Transformer: AxisColor
+      Axis: Z
+      Use Fixed Frame: true
+      Autocompute Value Bounds: true
+      Decay Time: 0
+      Queue Size: 10
+    - Class: rviz_default_plugins/LaserScan
+      Name: GL-5 /scan
+      Enabled: true
+      Topic:
+        Value: /scan
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        Depth: 5
+        History Policy: Keep Last
+      Style: Spheres
+      Size (m): 0.04
+      Color Transformer: FlatColor
+      Color: 255; 40; 40
+      Decay Time: 0
+      Queue Size: 10
+    - Class: rviz_imu_plugin/Imu
+      Name: IMU MicroStrain /microstrain/imu/data
+      Enabled: true
+      Topic:
+        Value: /microstrain/imu/data
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        Depth: 5
+        History Policy: Keep Last
+      Box properties:
+        Enable box: false
+      Axes properties:
+        Enable axes: true
+        Axes scale: 0.6
+      Acceleration properties:
+        Enable acceleration: true
+        Acc. vector scale: 0.05
+        Acc. vector color: 255; 200; 0
+    - Class: rviz_imu_plugin/Imu
+      Name: IMU Mid-360 /livox/imu
+      Enabled: true
+      Topic:
+        Value: /livox/imu
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        Depth: 5
+        History Policy: Keep Last
+      Box properties:
+        Enable box: false
+      Axes properties:
+        Enable axes: false
+      Acceleration properties:
+        Enable acceleration: true
+        Acc. vector scale: 0.5
+        Acc. vector color: 0; 200; 255
+    - Class: rviz_imu_plugin/Imu
+      Name: IMU VESC /vesc/sensors/imu/raw
+      Enabled: true
+      Topic:
+        Value: /vesc/sensors/imu/raw
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        Depth: 5
+        History Policy: Keep Last
+      Box properties:
+        Enable box: false
+      Axes properties:
+        Enable axes: true
+        Axes scale: 0.4
+      Acceleration properties:
+        Enable acceleration: true
+        Acc. vector scale: 0.05
+        Acc. vector color: 0; 255; 120
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/Measure
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Name: Current View
+      Target Frame: base_link
+      Focal Point: {X: 0.5, Y: 0, Z: 0}
+      Distance: 8
+      Pitch: 0.9
+      Yaw: 3.14
+Window Geometry:
+  Width: 1400
+  Height: 900

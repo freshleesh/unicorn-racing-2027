@@ -1,0 +1,133 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Help Height: 0
+  - Class: unicorn_rviz_panels/YawRate
+    Name: YawRate
+    history_s: 15
+    avg_s: 4
+    min_speed: 0.8
+    wheelbase: 0.33
+    straight_only: true
+    straight_rad: 0.03
+    bias_source: 0
+  - Class: unicorn_rviz_panels/ServoTune
+    Name: ServoTune
+    nodes: /vesc/ackermann_to_vesc_node, /vesc/vesc_to_odom_node
+  - Class: unicorn_rviz_panels/DriveCmd
+    Name: DriveCmd
+    topic: /drive
+    v: 1.0
+    w: 0.0
+    T: 3.0
+    wheelbase: 0.33
+    v_max: 10.0
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Background Color: 30; 30; 36
+    Fixed Frame: map
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid 1m
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 60
+      Color: 70; 70; 80
+      Reference Frame: <Fixed Frame>
+    - Class: rviz_default_plugins/Map
+      Name: GLIM 2D /map
+      Enabled: true
+      Topic:
+        Value: /map
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+        Depth: 1
+      Alpha: 0.6
+      Color Scheme: map
+    - Class: rviz_default_plugins/PointCloud2
+      Name: GLIM 3D /kiss_loc/map
+      Enabled: true
+      Topic:
+        Value: /kiss_loc/map
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+        Depth: 1
+      Style: Points
+      Size (Pixels): 1
+      Color Transformer: FlatColor
+      Color: 150; 150; 160
+      Alpha: 0.5
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Aligned scan
+      Enabled: true
+      Topic:
+        Value: /kiss_loc/scan_aligned
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 2
+      Style: Points
+      Size (Pixels): 3
+      Color Transformer: FlatColor
+      Color: 255; 120; 40
+      Alpha: 1
+    - Class: rviz_default_plugins/Odometry
+      Name: Localization /kiss_loc/odometry
+      Enabled: true
+      Topic:
+        Value: /kiss_loc/odometry
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 5
+      Keep: 300
+      Position Tolerance: 0.05
+      Angle Tolerance: 0.1
+      Shape:
+        Value: Arrow
+        Color: 60; 160; 255
+        Alpha: 1
+        Shaft Length: 0.3
+        Shaft Radius: 0.02
+        Head Length: 0.08
+        Head Radius: 0.05
+      Covariance:
+        Value: false
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Show Names: false
+      Show Axes: true
+      Show Arrows: false
+      Marker Scale: 0.5
+      Frames:
+        All Enabled: false
+        base_link:
+          Value: true
+        map:
+          Value: true
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/SetInitialPose
+      Topic:
+        Value: /initialpose
+      Covariance x: 0.25
+      Covariance y: 0.25
+      Covariance yaw: 0.0685
+    - Class: rviz_default_plugins/Measure
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Name: Current View
+      Target Frame: <Fixed Frame>
+      Scale: 30
+      X: 5
+      Y: -5
+Window Geometry:
+  Width: 1600
+  Height: 950

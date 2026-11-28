@@ -1,0 +1,290 @@
+Panels:
+  - Class: rviz_common/Displays
+    Help Height: 70
+    Name: Displays
+    Property Tree Widget:
+      Expanded:
+        - /Global Options1
+        - /LaserScan1/Topic1
+        - /Odometry1/Shape1
+        - /Map1/Update Topic1
+      Splitter Ratio: 0.5
+    Tree Height: 928
+  - Class: unicorn_rviz_panels/System
+    Name: System
+    map_carto_localization: map_1121_1425
+    map_ff_locest: map_1127_1959
+    map_kiss_localization: map_1123_1442
+    map_locest_cells: map_1127_1959
+    map_record/dir: ~/bags
+  - Class: unicorn_rviz_panels/DriveCmd
+    Name: DriveCmd
+    T: 3
+    topic: /drive
+    v: 1
+    v_max: 10
+    w: 0
+    wheelbase: 0.33
+  - Class: unicorn_rviz_panels/Longitudinal
+    Name: Longitudinal
+    dist: 100
+    erpm_gain: 7401.4
+    erpm_offset: -1200.9
+    imu: 0
+    mass: 3.89
+  - Class: unicorn_rviz_panels/DriveCmd
+    Name: DriveCmd
+    T: 3
+    topic: /drive
+    v: 1
+    v_max: 10
+    w: 0
+    wheelbase: 0.33
+  - Class: unicorn_rviz_panels/Joy
+    Name: Joy
+    accel: 2
+    steer_max: 0.31
+    steer_rate: 2
+    v_max: 1.5
+    v_rev: 0.8
+  - Class: unicorn_rviz_panels/Joy
+    Name: Joy
+    accel: 2
+    steer_max: 0.31
+    steer_rate: 2
+    v_max: 1.5
+    v_rev: 0.8
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Alpha: 0.5
+      Cell Size: 1
+      Class: rviz_default_plugins/Grid
+      Color: 70; 70; 80
+      Enabled: true
+      Line Style:
+        Line Width: 0.029999999329447746
+        Value: Lines
+      Name: Grid 1m
+      Normal Cell Count: 0
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0
+      Plane: XY
+      Plane Cell Count: 60
+      Reference Frame: <Fixed Frame>
+      Value: true
+    - Alpha: 1
+      Buffer Length: 1
+      Class: rviz_default_plugins/Path
+      Color: 255; 200; 0
+      Enabled: true
+      Head Diameter: 0.30000001192092896
+      Head Length: 0.20000000298023224
+      Length: 0.30000001192092896
+      Line Style: Lines
+      Line Width: 0.029999999329447746
+      Name: ff raceline /ff/raceline
+      Offset:
+        X: 0
+        Y: 0
+        Z: 0
+      Pose Color: 255; 85; 255
+      Pose Style: None
+      Radius: 0.029999999329447746
+      Shaft Diameter: 0.10000000149011612
+      Shaft Length: 0.10000000149011612
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /ff/raceline
+      Value: true
+    - Alpha: 1
+      Class: rviz_default_plugins/PointStamped
+      Color: 255; 60; 200
+      Enabled: true
+      History Length: 1
+      Name: ff target /ff/target
+      Radius: 0.10000000149011612
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /ff/target
+      Value: true
+    - Alpha: 1
+      Autocompute Intensity Bounds: false
+      Autocompute Value Bounds:
+        Max Value: 10
+        Min Value: -10
+        Value: true
+      Axis: Z
+      Channel Name: intensity
+      Class: rviz_default_plugins/LaserScan
+      Color: 255; 255; 255
+      Color Transformer: Intensity
+      Decay Time: 0
+      Enabled: true
+      Invert Rainbow: false
+      Max Color: 255; 255; 255
+      Max Intensity: 127
+      Min Color: 0; 0; 0
+      Min Intensity: 0
+      Name: LaserScan
+      Position Transformer: XYZ
+      Selectable: true
+      Size (Pixels): 3
+      Size (m): 0.009999999776482582
+      Style: Points
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /scan
+      Use Fixed Frame: true
+      Use rainbow: true
+      Value: true
+    - Angle Tolerance: 0.10000000149011612
+      Class: rviz_default_plugins/Odometry
+      Covariance:
+        Orientation:
+          Alpha: 0.5
+          Color: 255; 255; 127
+          Color Style: Unique
+          Frame: Local
+          Offset: 1
+          Scale: 1
+          Value: true
+        Position:
+          Alpha: 0.30000001192092896
+          Color: 204; 51; 204
+          Scale: 1
+          Value: true
+        Value: true
+      Enabled: true
+      Keep: 1
+      Name: Odometry
+      Position Tolerance: 0.10000000149011612
+      Shape:
+        Alpha: 1
+        Axes Length: 1
+        Axes Radius: 0.10000000149011612
+        Color: 255; 25; 0
+        Head Length: 0.30000001192092896
+        Head Radius: 0.10000000149011612
+        Shaft Length: 0.5
+        Shaft Radius: 0.05000000074505806
+        Value: Arrow
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /locest/odometry
+      Value: true
+    - Alpha: 0.699999988079071
+      Binary representation: false
+      Binary threshold: 100
+      Class: rviz_default_plugins/Map
+      Color Scheme: map
+      Draw Behind: false
+      Enabled: true
+      Name: Map
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /locest/grid
+      Update Topic:
+        Depth: 5
+        Durability Policy: Transient Local
+        History Policy: System Default
+        Reliability Policy: Best Effort
+        Value: /locest/grid_updates
+      Use Timestamp: false
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: Curve map
+      Namespaces:
+        {}
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /locest/curves
+      Value: true
+  Enabled: true
+  Global Options:
+    Background Color: 30; 30; 36
+    Fixed Frame: map
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Interact
+      Hide Inactive Objects: true
+    - Class: rviz_default_plugins/SetInitialPose
+      Covariance x: 0.25
+      Covariance y: 0.25
+      Covariance yaw: 0.06849999725818634
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /initialpose
+    - Class: rviz_default_plugins/Measure
+      Line color: 128; 128; 0
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Value: true
+  Views:
+    Current:
+      Angle: -0.0550161749124527
+      Class: rviz_default_plugins/TopDownOrtho
+      Enable Stereo Rendering:
+        Stereo Eye Separation: 0.05999999865889549
+        Stereo Focal Distance: 1
+        Swap Stereo Eyes: false
+        Value: false
+      Invert Z Axis: false
+      Name: Current View
+      Near Clip Distance: 0.009999999776482582
+      Scale: 88.11839294433594
+      Target Frame: <Fixed Frame>
+      Value: TopDownOrtho (rviz_default_plugins)
+      X: 4.034680366516113
+      Y: 3.812318801879883
+    Saved: ~
+Window Geometry:
+  Displays:
+    collapsed: false
+  DriveCmd:
+    collapsed: false
+  Height: 1531
+  Hide Left Dock: false
+  Hide Right Dock: false
+  Joy:
+    collapsed: false
+  Longitudinal:
+    collapsed: false
+  QMainWindow State: 000000ff00000000fd0000000200000000000001cb0000059ffc0200000005fb00000018004c006f006e006700690074007500640069006e0061006c000000003e0000059f000003a600fffffffb000000100044006900730070006c006100790073010000003e00000424000000ca00fffffffb00000010004400720069007600650043006d00640000000498000001450000014500fffffffb00000006004a006f00790000000468000001750000017500fffffffb00000006004a006f00790100000468000001750000017500ffffff00000001000002080000061afc0200000002fb0000000c00530079007300740065006d0200000788000000200000023b00000620fb00000010004400720069007600650043006d006402000004c800000270000001c100000147000007ed0000059f00000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+  System:
+    collapsed: false
+  Width: 2494
+  X: 66
+  Y: 32

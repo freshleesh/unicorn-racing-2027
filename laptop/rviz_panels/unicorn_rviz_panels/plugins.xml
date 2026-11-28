@@ -1,0 +1,32 @@
+<library path="unicorn_rviz_panels">
+  <class name="unicorn_rviz_panels/YawRate" type="unicorn_rviz_panels::YawRatePanel" base_class_type="rviz_common::Panel">
+    <description>Live yaw rate: IMU vs localization vs commanded (v*tan(delta)/L), steering bias estimate.</description>
+  </class>
+  <class name="unicorn_rviz_panels/ServoTune" type="unicorn_rviz_panels::ServoTunePanel" base_class_type="rviz_common::Panel">
+    <description>Live tuning of steering_angle_to_servo_offset / gain on the VESC ackermann nodes.</description>
+  </class>
+  <class name="unicorn_rviz_panels/DriveCmd" type="unicorn_rviz_panels::DriveCmdPanel" base_class_type="rviz_common::Panel">
+    <description>Timed drive command (v, yaw rate, duration) on /drive with START/STOP.</description>
+  </class>
+  <class name="unicorn_rviz_panels/System" type="unicorn_rviz_panels::SystemPanel" base_class_type="rviz_common::Panel">
+    <description>Start/stop car launch profiles (low_level, localization, mapping, record), sensor rates, logs, map browser.</description>
+  </class>
+  <class name="unicorn_rviz_panels/SteerLimit" type="unicorn_rviz_panels::SteerLimitPanel" base_class_type="rviz_common::Panel">
+    <description>Left/right steering limit test: command limits, sweep test (actual vs commanded angle), cmd_gate per-side limits.</description>
+  </class>
+  <class name="unicorn_rviz_panels/ServoDirect" type="unicorn_rviz_panels::ServoDirectPanel" base_class_type="rviz_common::Panel">
+    <description>Direct servo control for bench/linkage work (motor held at 0), end-stop marking, live servo_min/max.</description>
+  </class>
+  <class name="unicorn_rviz_panels/SteerRate" type="unicorn_rviz_panels::SteerRatePanel" base_class_type="rviz_common::Panel">
+    <description>Steering rate test: steering steps while driving, delay / rise time / rate from IMU yaw rate.</description>
+  </class>
+  <class name="unicorn_rviz_panels/Longitudinal" type="unicorn_rviz_panels::LongiPanel" base_class_type="rviz_common::Panel">
+    <description>Longitudinal identification: speed_to_erpm, accel/brake maps, a_max, v_switch, v_max, v_min, current map, Cr0/Cr2, drive latency.</description>
+  </class>
+  <class name="unicorn_rviz_panels/PhoneDrive" type="unicorn_rviz_panels::PhoneDrivePanel" base_class_type="rviz_common::Panel">
+    <description>nuc2 PhoneDrive: iPhone model driving and bag / iPhone recording from RViz, iPhone / ESP / VESC gate status.</description>
+  </class>
+  <class name="unicorn_rviz_panels/Joy" type="unicorn_rviz_panels::JoyPanel" base_class_type="rviz_common::Panel">
+    <description>Keyboard joystick: AUTO / MANUAL / STOP mode switch in cmd_gate, arrow keys drive /drive_manual.</description>
+  </class>
+</library>
