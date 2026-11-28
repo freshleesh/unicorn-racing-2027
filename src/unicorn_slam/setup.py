@@ -23,6 +23,8 @@ setup(
         'console_scripts': [
             'finish_map = unicorn_slam.finish_map:main',
             'set_initial_pose = unicorn_slam.set_initial_pose:main',
+            'align_maps = unicorn_slam.align_maps:main',
+            'carto_tf_bridge = unicorn_slam.carto_tf_bridge:main',
         ],
     },
 )

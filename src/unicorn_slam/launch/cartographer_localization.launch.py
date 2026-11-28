@@ -2,7 +2,12 @@
 
     ros2 launch unicorn_slam cartographer_localization.launch.py map:=my_track
 
-/map comes from map_server (<map>.yaml); Cartographer's own grid goes to /map_carto.
+Runs on its own TF tree so it can run together with KISS-ICP (which owns map -> base_link):
+  map -(static)-> carto_map -(carto_tf_bridge)-> carto_base_link
+map -> carto_map: carto_tf_bridge fits the two mapping trajectories (same bag) on first launch
+and caches it in maps/<map>/carto_to_glim.yaml (align_maps).
+/carto/map: the saved grid (<map>.yaml) in carto_map; /map_carto: Cartographer's live grid;
+/carto_loc/pose: the Cartographer base_link pose in the GLIM map frame.
 Set the start pose with RViz "2D Pose Estimate" (/initialpose) if global localization fails.
 """
 import os
@@ -12,6 +17,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+
 
 
 def _nodes(context):
@@ -24,11 +30,13 @@ def _nodes(context):
         if not os.path.exists(f):
             raise RuntimeError(f'missing map file: {f}')
     return [
-        Node(package='nav2_map_server', executable='map_server', name='map_server', output='screen',
-             parameters=[{'yaml_filename': yaml_file, 'topic_name': 'map', 'frame_id': 'map'}]),
+        Node(package='unicorn_slam', executable='carto_tf_bridge', name='carto_tf_bridge', output='screen',
+             parameters=[{'map_dir': d, 'map_name': name}]),
+        Node(package='nav2_map_server', executable='map_server', name='carto_map_server', output='screen',
+             parameters=[{'yaml_filename': yaml_file, 'topic_name': '/carto/map', 'frame_id': 'carto_map'}]),
         Node(package='nav2_lifecycle_manager', executable='lifecycle_manager',
-             name='lifecycle_manager_map', output='screen',
-             parameters=[{'autostart': True, 'node_names': ['map_server']}]),
+             name='carto_map_lifecycle', output='screen',
+             parameters=[{'autostart': True, 'node_names': ['carto_map_server']}]),
         Node(package='cartographer_ros', executable='cartographer_node', name='cartographer_node',
              output='screen',
              arguments=['-configuration_directory', cfg, '-configuration_basename', 'localization_2d.lua',

@@ -1,20 +1,23 @@
 -- Cartographer 2D pure localization on a saved .pbstream (GL-5 /scan + MicroStrain IMU).
 -- Ported from unicorn_ws_backup stack_master/config/localization_2d.lua (2026-11-06).
 -- Changes: tracking_frame base_link -> imu_link (required when use_imu_data = true);
--- Cartographer now owns map -> odom -> base_link (no EKF yet).
+-- 2026-11-21: own TF tree so it can run next to KISS-ICP (which owns map -> base_link):
+-- no TF from Cartographer; carto_tf_bridge turns /tracked_pose into carto_map -> carto_base_link,
+-- and the launch adds the static map -> carto_map from maps/<map>/carto_to_glim.yaml (align_maps).
 include "map_builder.lua"
 include "trajectory_builder.lua"
 
 options = {
   map_builder = MAP_BUILDER,
   trajectory_builder = TRAJECTORY_BUILDER,
-  map_frame = "map",
-  tracking_frame = "imu_link",
+  map_frame = "carto_map",
+  tracking_frame = "imu_link_upright",  -- imu_link position, base_link orientation (carto_tf_bridge);
+                                        -- imu_link itself is upside down -> ambiguous gravity alignment
   published_frame = "base_link",
-  odom_frame = "odom",
-  provide_odom_frame = true,
-  publish_frame_projected_to_2d = true,
-  publish_to_tf = true,
+  odom_frame = "carto_odom",
+  provide_odom_frame = false,
+  publish_frame_projected_to_2d = false,  -- true flips base_link: imu_link is mounted upside down (2026-11-21) and the 2D projection is applied to the tracking frame
+  publish_to_tf = false,            -- carto_tf_bridge publishes carto_map -> carto_base_link
   publish_tracked_pose = true,
   use_pose_extrapolator = true,
   use_odometry = false,

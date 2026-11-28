@@ -1,0 +1,43 @@
+# KISS-ICP 3D localization on a GLIM map (Mid-360 + its IMU).
+# Map: launch arg map:=<name> -> ~/unicorn_ws/maps/<name>/glim/<name>.pcd (set by the launch).
+# Values not listed here use the node defaults (src/slam/kiss_icp_localization).
+/**:
+  ros__parameters:
+    map_voxel_size: 0.5
+    map_max_points_per_voxel: 30
+    use_normals: true
+    sensor_height: 0.0716        # GLIM map floor is at z=-0.072 (align.json ground_z)
+
+    scan_voxel_size: 0.35
+    min_range: 0.4               # drop the car body
+    max_range: 40.0
+    input_mode: "3d"
+    # floor normal in livox_frame (sensors_tf.yaml roll 0.0077, pitch 0.0040, recalibrated 2026-11-21)
+    crop_ground_normal: [-0.0040, 0.0077, 0.99996]
+
+    lidar_topic: "/livox/lidar"
+    imu_topic: "/livox/imu"
+    odom_twist_topic: "/vesc/odom"   # wheel speed drives the translation prediction
+    stamp_at_scan_end: false     # our Mid-360 header = first point (device clock)
+    imu_en: true
+    deskew_en: true
+    imu_rate_odom: true
+    planar_prediction: true
+    imu_init_samples: 200        # keep the car still ~1 s after start (gyro bias)
+
+    initial_pose: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    use_initial_pose_topic: true     # RViz "2D Pose Estimate" -> /initialpose
+    map_frame: "map"
+    base_frame: "base_link"
+    lidar_xyz_in_base: [0.189, 0.005, 0.173]   # sensors_tf.yaml livox_frame (2026-11-21)
+    # base_link->livox_frame already comes from low_level (sensors_tf.yaml); give the
+    # node its own child frame name so its static TF does not overwrite ours.
+    lidar_frame: "livox_frame_kiss"
+    odom_topic: "/kiss_loc/odometry"
+    loc_twist_topic: "/kiss_loc/twist"
+    loc_twist_smoothing: 0.5
+    publish_tf: true             # map -> base_link
+    publish_aligned_scan: true
+    publish_2d_scan: false
+    detect_en: false
+    print_stats: false

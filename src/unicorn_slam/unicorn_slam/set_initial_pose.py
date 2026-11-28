@@ -5,7 +5,27 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, QoSReliabilityPolicy, QoSHistoryPolicy
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from cartographer_ros_msgs.srv import FinishTrajectory, StartTrajectory
+import math
 import time
+
+from rclpy.time import Time
+from tf2_ros import Buffer
+
+
+def static_tf_buffer(node):
+    """tf2 Buffer fed from /tf_static only. A TransformListener also decodes the dynamic /tf (~310 Hz on the
+    car: KISS + Cartographer), which cost this Python node 10-20 % CPU for nothing: only static frames
+    (sensor mounts, map -> carto_map) are looked up here."""
+    from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+    from tf2_msgs.msg import TFMessage
+    buf = Buffer()
+
+    def cb(msg):
+        for t in msg.transforms:
+            buf.set_transform_static(t, 'static_tf_buffer')
+    qos = QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
+    node._static_tf_sub = node.create_subscription(TFMessage, '/tf_static', cb, qos)
+    return buf
 
 
 class SetInitialPose(Node):
@@ -18,6 +38,15 @@ class SetInitialPose(Node):
 
         self.config_dir = self.get_parameter('config_dir').value
         self.config_base = self.get_parameter('config_base').value
+        # RViz sends /initialpose in its fixed frame (map = GLIM); Cartographer wants carto_map.
+        self.declare_parameter('carto_map_frame', 'carto_map')
+        self.carto_map = self.get_parameter('carto_map_frame').value
+        # Cartographer's initial pose is the TRACKING frame pose, RViz gives base_link.
+        self.declare_parameter('base_frame', 'base_link')
+        self.declare_parameter('tracking_frame', 'imu_link_upright')
+        self.base = self.get_parameter('base_frame').value
+        self.tracking = self.get_parameter('tracking_frame').value
+        self.tf_buf = static_tf_buffer(self)
 
         self.get_logger().info(f'Config directory: {self.config_dir}')
         self.get_logger().info(f'Config basename: {self.config_base}')
@@ -59,7 +88,18 @@ class SetInitialPose(Node):
         self.get_logger().info(f'Initial position: ({msg.pose.pose.position.x}, {msg.pose.pose.position.y}, {msg.pose.pose.position.z})')
         self.get_logger().info(f'Initial orientation: ({msg.pose.pose.orientation.x}, {msg.pose.pose.orientation.y}, {msg.pose.pose.orientation.z}, {msg.pose.pose.orientation.w})')
 
-        # Store the pose message for later use
+        # Store the pose message for later use (in carto_map)
+        if msg.header.frame_id and msg.header.frame_id != self.carto_map:
+            try:
+                self._to_carto_map(msg)
+            except Exception as e:
+                self.get_logger().error(f'cannot transform {msg.header.frame_id} -> {self.carto_map}: {e}')
+                return
+        try:
+            self._base_to_tracking(msg)
+        except Exception as e:
+            self.get_logger().error(f'cannot look up {self.base} -> {self.tracking}: {e}')
+            return
         self.current_pose_msg = msg
 
         # Finish current trajectory
@@ -69,6 +109,28 @@ class SetInitialPose(Node):
 
         finish_future = self.finish_trajectory_client.call_async(finish_req)
         finish_future.add_done_callback(self.finish_trajectory_callback)
+
+    def _to_carto_map(self, msg):
+        """2D-transform msg (in place) from its frame into carto_map."""
+        t = self.tf_buf.lookup_transform(self.carto_map, msg.header.frame_id, Time()).transform
+        r, q = t.rotation, msg.pose.pose.orientation
+        a = math.atan2(2 * (r.w * r.z + r.x * r.y), 1 - 2 * (r.y * r.y + r.z * r.z))
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)) + a
+        p = msg.pose.pose.position
+        x = t.translation.x + math.cos(a) * p.x - math.sin(a) * p.y
+        y = t.translation.y + math.sin(a) * p.x + math.cos(a) * p.y
+        p.x, p.y, p.z = x, y, 0.0
+        q.x, q.y, q.z, q.w = 0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2)
+        msg.header.frame_id = self.carto_map
+        self.get_logger().info(f'initial pose in {self.carto_map}: ({x:.2f}, {y:.2f}, {math.degrees(yaw):.1f} deg)')
+
+    def _base_to_tracking(self, msg):
+        """Move the (2D, base_link) pose in place to the tracking frame origin."""
+        o = self.tf_buf.lookup_transform(self.base, self.tracking, Time()).transform.translation
+        q, p = msg.pose.pose.orientation, msg.pose.pose.position
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        p.x += math.cos(yaw) * o.x - math.sin(yaw) * o.y
+        p.y += math.sin(yaw) * o.x + math.cos(yaw) * o.y
 
     def finish_trajectory_callback(self, future):
         """Callback when finish trajectory is done"""
