@@ -17,8 +17,7 @@ src/drivers/soslab_sdk/soslab_api/include/version.h
 !/maps/*/locest/curves.npz
 !/maps/*/grid/*.pgm
 !/maps/*/grid/*.yaml
-!/maps/*/glim/*.pgm
-!/maps/*/glim/*.yaml
+!/maps/*/grid/trajectory.txt
 !/maps/*/raceline/**
 /maps/**/.work/
 tools/raceline/gb_optimizer/global_racetrajectory_optimization/inputs/frictionmaps/

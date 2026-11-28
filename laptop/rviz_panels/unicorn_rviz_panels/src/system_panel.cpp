@@ -623,8 +623,9 @@ void SystemPanel::browseMap(const QString & profile, size_t arg_index)
     const auto m = v.toObject();
     const QString name = m.value("name").toString();
     QStringList kinds;
-    if (m.value("glim").toBool()) {kinds << "GLIM 3D";}
-    if (m.value("carto").toBool()) {kinds << "Cartographer";}
+    if (m.value("cells").toBool()) {kinds << "셀맵";}
+    if (m.value("curve").toBool()) {kinds << "곡선맵";}
+    if (m.value("raceline").toBool()) {kinds << "레이스라인";}
     auto * it = new QTreeWidgetItem(tree, {"📁 " + name, kinds.join(" + "),
         QDateTime::fromSecsSinceEpoch(static_cast<qint64>(m.value("mtime").toDouble()))
         .toString("yyyy-MM-dd hh:mm")});
@@ -852,7 +853,7 @@ void SystemPanel::save(rviz_common::Config config) const
 void SystemPanel::load(const rviz_common::Config & config)
 {
   rviz_common::Panel::load(config);
-  for (const char * p : {"kiss_localization", "carto_localization", "record/dir"}) {
+  for (const char * p : {"locest_cells", "locest_curve", "ff_locest", "record/dir"}) {
     QString m;
     if (config.mapGetString(QString("map_") + p, &m)) {last_map_[p] = m;}
   }

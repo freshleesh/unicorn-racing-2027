@@ -87,7 +87,7 @@ def _pgrep(pattern, max_age=0.3):
 
 
 def _groups(spec):
-    """A profile's group(s) as a set: group: slam  or  group: [slam, carto]."""
+    """A profile's group(s) as a set: group: slam  or  group: [locest, slam]."""
     g = spec.get('group') or []
     return {g} if isinstance(g, str) else set(g)
 
@@ -292,8 +292,9 @@ class Manager(Node):
                     files.append({'path': os.path.relpath(p, d), 'size': st.st_size, 'mtime': st.st_mtime})
             out.append({
                 'name': n,
-                'glim': os.path.isfile(os.path.join(d, 'glim', n + '.pcd')),
-                'carto': os.path.isfile(os.path.join(d, n + '.pbstream')),
+                'cells': os.path.isfile(os.path.join(d, 'locest', 'map.npz')),
+                'curve': os.path.isfile(os.path.join(d, 'locest', 'curves.npz')),
+                'raceline': os.path.isfile(os.path.join(d, 'raceline', 'raceline.csv')),
                 'mtime': max([f['mtime'] for f in files], default=os.path.getmtime(d)),
                 'files': files,
             })
@@ -389,7 +390,7 @@ class Manager(Node):
         for req in p.spec.get('requires', []):
             if not self.procs[req].running() and not self.external_pids(self.procs[req]):
                 raise ValueError(f'{name}: {req} 먼저 켜야 함')
-        any_req = p.spec.get('requires_any', [])   # at least one of these must run (e.g. locest_cells | locest_glim)
+        any_req = p.spec.get('requires_any', [])   # at least one of these must run (e.g. locest_cells | locest_curve)
         if any_req and not any(self.procs[r].running() or self.external_pids(self.procs[r]) for r in any_req):
             raise ValueError(f'{name}: {" 또는 ".join(any_req)} 먼저 켜야 함')
         args, quoted = self.check_args(p, dict(args or {}))
@@ -674,7 +675,7 @@ class Manager(Node):
             rc = p.popen.poll()
             if rc is None and p.t_stop is not None:
                 el = now - p.t_stop
-                # profiles that save / post-process on stop (GLIM) set a longer stop_timeout
+                # profiles that save / post-process on stop set a longer stop_timeout
                 t_term = float(p.spec.get('stop_timeout', STOP_TERM_AFTER))
                 try:
                     if el > t_term + (STOP_KILL_AFTER - STOP_TERM_AFTER):

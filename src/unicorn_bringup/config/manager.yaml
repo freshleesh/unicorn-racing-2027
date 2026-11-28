@@ -1,8 +1,7 @@
 # unicorn_manager profiles (RViz System panel). cmd is run with bash, {arg} filled from args.
 # detect: cmdline substrings that mean "this is already running" (also when started by hand).
 # group : profiles sharing a group are mutually exclusive (one name or a list).
-#         slam = owns map -> base_link (KISS, carto mapping); carto = uses cartographer_node.
-#         KISS + Cartographer localization can run together (carto has its own carto_base_link).
+#         slam = owns map -> base_link (locest).
 maps_dir: ~/unicorn_ws/maps
 # battery shown in the System panel (VESC input voltage). LiPo per-cell thresholds [V].
 battery: {cells: 4, cell_warn: 3.6, cell_crit: 3.4}
@@ -15,29 +14,11 @@ profiles:
     label: "Low level (VESC, GL-5, IMU)"
     cmd: "ros2 launch unicorn_bringup low_level.launch.py"
     detect: [low_level.launch.py, vesc_driver_node, livox_ros_driver2_node, gl5_node, microstrain_inertial_driver_node, "unicorn_bringup/cmd_gate"]
-  # kiss_localization needs the Mid-360 (removed 2026-11-27) - disabled
-#  kiss_localization:
-#    label: "Localization (KISS-ICP, GLIM map)"
-#    cmd: "ros2 launch unicorn_slam kiss_localization.launch.py map:={map}"
-#    detect: [kiss_localization.launch.py, kiss_icp_localization/localization_node]
-#    group: slam
-#    requires: [low_level]
-#    args:
-#      - {name: map, type: map, required: true, need: "glim/{map}.pcd"}
-  # carto_localization: removed from the panel 2026-11-27 (no Cartographer / GLIM on nuc14)
-#  carto_localization:
-#    label: "Localization (Cartographer 2D)"
-#    cmd: "ros2 launch unicorn_slam cartographer_localization.launch.py map:={map}"
-#    detect: [cartographer_localization.launch.py, cartographer_node]
-#    group: carto
-#    requires: [low_level]
-#    args:
-#      - {name: map, type: map, required: true, need: "{map}.pbstream"}
   locest_cells:
     label: "Localization (locest 2D, 2D-mapper map)"
     # GL-5 + IMU + wheel on maps/<map>/locest/map.npz (loc_data/locest/mapper.py, no 3D). Publishes
-    # /locest/odometry + TF map -> base_link (it IS the localization: KISS cannot run at the same time). Keep the car still ~1 s; the
-    # pose comes from /kiss_loc/odometry if KISS runs, else RViz "2D Pose Estimate".
+    # /locest/odometry + TF map -> base_link (it IS the localization). Keep the car still ~1 s, then RViz
+    # "2D Pose Estimate".
     # Drive on it: ff_controller pose_topic:=/locest/odometry.
     cmd: "ros2 launch locest_ros locest.launch.py map:={map} source:=cells child_frame:=base_link"
     detect: ["source:=cells"]
@@ -55,40 +36,9 @@ profiles:
     requires: [low_level]
     args:
       - {name: map, type: map, required: true, need: "locest/curves.npz"}
-  # locest_glim: removed from the panel 2026-11-27 (no Cartographer / GLIM on nuc14)
-#  locest_glim:
-#    label: "Localization (locest 2D, GLIM wall map)"
-#    # same node, map = wall band (5-30 cm) of maps/<map>/glim/<map>.pcd
-#    cmd: "ros2 launch locest_ros locest.launch.py map:={map} source:=glim child_frame:=base_link"
-#    detect: ["source:=glim"]
-#    group: [locest, slam]
-#    requires: [low_level]
-#    args:
-#      - {name: map, type: map, required: true, need: "glim/{map}.pcd"}
-  # carto_mapping: removed from the panel 2026-11-27 (no Cartographer / GLIM on nuc14)
-#  carto_mapping:
-#    label: "Mapping (Cartographer 2D)"
-#    cmd: "ros2 launch unicorn_slam cartographer_mapping.launch.py map:={map}"
-#    detect: [cartographer_mapping.launch.py, cartographer_node]
-#    group: [slam, carto]
-#    requires: [low_level]
-#    args:
-#      - {name: map, type: name, auto: "map_%m%d_%H%M"}
-  # ff_controller ran on KISS poses (needs the Mid-360, removed 2026-11-27) - disabled; use ff_locest
-#  ff_controller:
-#    label: "Controller (ff, raceline)"
-#    # curvature feed-forward + feedback on maps/<map>/raceline/raceline.csv (tools/raceline/make_raceline.py).
-#    # Drives the car! /drive -> cmd_gate. Stops on lost pose / off-line (latched). Live: ros2 param set
-#    # /ff_controller speed_scale 0.3 | enabled false
-#    cmd: "ros2 launch unicorn_control ff_controller.launch.py map:={map}"
-#    detect: [ff_controller.launch.py]
-#    group: ff
-#    requires: [low_level, kiss_localization]
-#    args:
-#      - {name: map, type: map, required: true, need: "raceline/raceline.csv"}
   ff_locest:
     label: "Controller (ff, raceline) on locest"
-    # same controller, pose from /locest/odometry (locest_cells or locest_glim must run; KISS not needed).
+    # same controller, pose from /locest/odometry (locest_cells or locest_curve must run).
     # Start locest first: car still ~1 s, then RViz "2D Pose Estimate". Live: ros2 param set /ff_controller ...
     cmd: "ros2 launch unicorn_control ff_locest.launch.py map:={map} speed_scale:={speed_scale}"
     detect: [ff_locest.launch.py]
@@ -98,18 +48,6 @@ profiles:
     args:
       - {name: map, type: map, required: true, need: "raceline/raceline.csv"}
       - {name: speed_scale, type: float, default: "0.3", min: 0.0, max: 1.0}   # x raceline speed (live: ros2 param set /ff_controller speed_scale)
-  # glim_bag: removed from the panel 2026-11-27 (no Cartographer / GLIM on nuc14)
-#  glim_bag:
-#    label: "Mapping (GLIM 3D, from bag)"
-#    # Pick a bag recorded with "Bag record" -> GLIM (Docker, CPU, ~3x realtime) -> converted to
-#    # maps/<map>/glim/<map>.pcd (+ .pgm/.yaml 2D grid). Runs offline; low level not needed.
-#    cmd: "exec ~/unicorn_ws/tools/glim_bag.sh {bag} {map}"
-#    detect: ["glim_bag.sh"]
-#    stop_timeout: 30
-#    must_not_exist: "{maps}/{map}/glim"
-#    args:
-#      - {name: bag, type: dir, default: "~/bags"}
-#      - {name: map, type: name, auto: "glim_%m%d_%H%M"}
   record:
     label: "Bag record"
     cmd: "mkdir -p {dir} && exec ros2 bag record -s mcap -o {dir}/{name} -a"   # all topics (2026-11-27)
@@ -127,5 +65,5 @@ topics:
   - {topic: /microstrain/imu/data, label: "MicroStrain IMU", hz: 100, group: sensors}
   - {topic: /vesc/sensors/core, label: "VESC", hz: 50, group: sensors}
   - {topic: /vesc/ackermann_cmd, label: "cmd_gate out", hz: 50, group: sensors}
-  - {topic: /locest/odometry, label: "locest odom", hz: 0, group: slam}   # was KISS-ICP odom (removed 2026-11-27)
-  # /tf (~310 Hz: KISS + Cartographer) removed 2026-11-21: counting it cost the manager ~CPU while racing
+  - {topic: /locest/odometry, label: "locest odom", hz: 0, group: slam}
+  # /tf not counted: counting it cost the manager CPU while racing (2026-11-21)
