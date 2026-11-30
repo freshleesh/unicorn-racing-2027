@@ -48,9 +48,12 @@ def others(infos):
 
 
 class Dedup:
-    """Hashes of samples a relay just published, so the opposite relay of the same topic does not echo them back.
+    """Hashes of samples a relay just published, so the OPPOSITE relay of the same topic does not echo them back.
     Only for ECHO_S seconds: an echo arrives within milliseconds, while the same command sent again later (e.g. the
-    panel's identical "start locest_cells" 30 min later) must pass (bug fixed 2026-11-23)."""
+    panel's identical "start locest_cells" 30 min later) must pass (bug fixed 2026-11-23).
+    One instance per topic AND direction (bug fixed 2026-11-30): with one shared instance a relay also dropped its own
+    repeats, so a constant stream (ServoDirect /vesc/servo_override 0.537 at 20 Hz) passed once per 2 s and the 0.5 s
+    override kept expiring - the servo jumped back to straight (rec_1130_1418)."""
     ECHO_S = 2.0
 
     def __init__(self):
@@ -91,7 +94,8 @@ class Bridge:
         self.cg = ReentrantCallbackGroup()
         self.up = {}       # topic -> dict(car->wifi relay)
         self.down = {}     # topic -> dict(wifi->car relay)
-        self.dedup = collections.defaultdict(Dedup)
+        self.sent_wifi = collections.defaultdict(Dedup)   # what this bridge published on WiFi (car -> wifi)
+        self.sent_car = collections.defaultdict(Dedup)    # what this bridge published on the car (wifi -> car)
         self.proxies = {}  # (ns, name) -> dict(node, services, last_seen)
         self.sendq = collections.deque()          # (relay, bytes) for the WiFi sender thread
         self.send_ev = threading.Event()
@@ -116,7 +120,7 @@ class Bridge:
         r['pub'] = self.wifi.create_publisher(mtype, topic, q_wifi)
 
         def cb(data, r=r):
-            if self.dedup[topic].seen(data):
+            if self.sent_car[topic].seen(data):          # our own wifi -> car sample coming back
                 return
             if len(r['q']) == r['q'].maxlen:
                 r['drop'] += 1
@@ -142,7 +146,7 @@ class Bridge:
                     except IndexError:
                         continue
                     busy = True
-                    self.dedup[r['topic']].add(data)
+                    self.sent_wifi[r['topic']].add(data)
                     try:
                         r['pub'].publish(data)
                         r['n'] += 1
@@ -160,9 +164,9 @@ class Bridge:
         r['pub'] = self.car.create_publisher(mtype, topic, qos(ReliabilityPolicy.RELIABLE, dur, 10))
 
         def cb(data, r=r):
-            if self.dedup[topic].seen(data):
+            if self.sent_wifi[topic].seen(data):         # our own car -> wifi sample coming back
                 return
-            self.dedup[topic].add(data)
+            self.sent_car[topic].add(data)
             r['pub'].publish(data)          # localhost: never waits on WiFi
             r['n'] += 1
         r['sub'] = self.wifi.create_subscription(mtype, topic, cb, qos(rel, dur, 10), raw=True,
