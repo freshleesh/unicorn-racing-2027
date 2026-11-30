@@ -15,16 +15,17 @@
     duty_cycle_min: -1.0
     position_max: 0.0
     position_min: 0.0
-    servo_max: 0.7000   # 2026-11-27 new VESC: right end 0.70 (doc); was 0.9530
-    servo_min: 0.0100   # 2026-11-27 new VESC: left end 0.01 (doc); was 0.2410
+    servo_max: 0.8900   # 2026-11-30 servo horn re-seated: right end 0.89 (was 0.70)
+    servo_min: 0.0600   # 2026-11-30 servo horn re-seated: left end 0.06 (was 0.01)
     speed_max: 46750.0      # 10 m/s x 4675 ERPM per m/s (was 72000 = 10 m/s x 7200)
     speed_min: -46750.0
 
     # --- calibration (speed [m/s] -> ERPM, steering [rad] -> servo [0..1]) ---
     speed_to_erpm_gain: 4675.0   # 2026-11-27 new VESC: 7200 / 1.54 (map rec_1127_1959 wheel scale 1.539) - was 7200.0
     speed_to_erpm_offset: 0.0
-    steering_angle_to_servo_gain: -1.0000   # 2026-11-27 21:30 refit rec_1127_2115 (ff run, 2266 samples 1-2.8 m/s): -1.05; was -0.80 (2050/51 fit, too small: g learned 0.75)
-    steering_angle_to_servo_offset: 0.2850   # 2026-11-27 21:30 rec_1127_2115: straight at servo ~0.285-0.29 (car drifted right 17-29 cm at 0.30)
+    steering_angle_to_servo_gain: -1.0000   # NOT re-measured after the 11-30 horn change. 2026-11-27 21:30 refit rec_1127_2115 (ff run, 2266 samples 1-2.8 m/s): -1.05; was -0.80 (2050/51 fit, too small: g learned 0.75)
+    steering_angle_to_servo_offset: 0.4630   # 2026-11-30 servo horn re-seated so straight is mid-travel: ends 0.06 / 0.89 (0.403 left, 0.427 right of
+                                             # straight; before 0.275 / 0.415 -> right turns got ~0.78 of the left wheel angle). Was 0.2850
 
     # --- wheel odometry (vesc_to_odom) ---
     wheelbase: 0.33
