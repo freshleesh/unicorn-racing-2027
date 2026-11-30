@@ -2,7 +2,7 @@
 /**:
   ros__parameters:
     max_speed: 10.0         # [m/s]  |speed| is clamped to this
-    max_steering_left: 0.3100   # saved from RViz 2026-11-11 17:51
-    max_steering_right: 0.3100   # saved from RViz 2026-11-11 17:51
+    max_steering_left: 0.3800   # 2026-11-30 servo re-centred (servo 0.463 - 0.38 = 0.083 > end 0.06). Was 0.31
+    max_steering_right: 0.3800  # 2026-11-30 (0.463 + 0.38 = 0.843 < end 0.89). Was 0.31
     timeout: 0.25           # [s]    no fresh /drive for this long -> publish speed 0
     rate: 50.0              # [Hz]   output rate to the VESC
