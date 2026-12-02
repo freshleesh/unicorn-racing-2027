@@ -107,31 +107,6 @@ SystemPanel::SystemPanel(QWidget * parent)
   connect(joy_stop_, &QPushButton::clicked, this, [this] {joyStop();});
   connect(joy_auto_cb_, &QCheckBox::toggled, this, [this](bool on) {joy_auto_ = on; Q_EMIT configChanged();});
 
-  auto * gb_sub = new QGroupBox("locest 서브맵 길이 (est.two_sub_T)");
-  auto * sub_lay = new QGridLayout(gb_sub);
-  sub_slider_ = new QSlider(Qt::Horizontal);
-  sub_slider_->setRange(2, 20);          // x 0.5 s -> 1.0 .. 10.0 s
-  sub_slider_->setSingleStep(1);
-  sub_slider_->setPageStep(2);
-  sub_slider_->setTickPosition(QSlider::TicksBelow);
-  sub_slider_->setTickInterval(2);
-  sub_slider_->setValue(6);
-  sub_slider_->setEnabled(false);
-  sub_slider_->setToolTip("locest가 최근 몇 초의 스캔(라이다 오도메트리 로컬맵)을 맵에 맞추는지. 놓는 순간 적용 (재시작 불필요)");
-  sub_lbl_ = new QLabel("3.0 s");
-  sub_lbl_->setMinimumWidth(48);
-  sub_state_ = new QLabel("locest 꺼짐");
-  sub_state_->setStyleSheet("color: gray;");
-  sub_lay->addWidget(sub_slider_, 0, 0);
-  sub_lay->addWidget(sub_lbl_, 0, 1);
-  sub_lay->addWidget(sub_state_, 1, 0, 1, 2);
-  sub_lay->setColumnStretch(0, 1);
-  connect(sub_slider_, &QSlider::valueChanged, this, [this](int v) {
-      sub_lbl_->setText(QString::number(v * 0.5, 'f', 1) + " s");
-      if (!sub_slider_->isSliderDown()) {subSend();}   // keyboard / click on the track
-    });
-  connect(sub_slider_, &QSlider::sliderReleased, this, [this] {subSend();});
-
   auto * gb_topic = new QGroupBox("센서 / 출력 (Hz)");
   topic_grid_ = new QGridLayout(gb_topic);
 
@@ -151,7 +126,6 @@ SystemPanel::SystemPanel(QWidget * parent)
   lay->addWidget(lbl_conn_);
   lay->addWidget(gb_sys);
   lay->addWidget(gb_prof);
-  lay->addWidget(gb_sub);
   lay->addWidget(gb_joy);
   lay->addWidget(lbl_msg_);
   lay->addWidget(gb_topic);
@@ -222,6 +196,7 @@ void SystemPanel::buildRows(const QJsonArray & profiles)
     delete it;
   }
   rows_.clear();
+  sub_slider_ = nullptr; sub_lbl_ = nullptr; sub_state_ = nullptr;   // deleted with the old rows
   const QString cur_log = cb_log_->currentData().toString();
   cb_log_->blockSignals(true);
   cb_log_->clear();
@@ -304,6 +279,35 @@ void SystemPanel::buildRows(const QJsonArray & profiles)
       }
       prof_grid_->addLayout(h, ar++, 1, 1, 4);
       row.args.push_back(aw);
+    }
+    if (name == "locest_curve") {
+      // live submap length (est.two_sub_T on /locest), like an argument line under the Localization row (2026-12-02)
+      auto * h = new QHBoxLayout;
+      h->addWidget(new QLabel("submap"));
+      sub_slider_ = new QSlider(Qt::Horizontal);
+      sub_slider_->setRange(2, 20);          // x 0.5 s -> 1.0 .. 10.0 s
+      sub_slider_->setSingleStep(1);
+      sub_slider_->setPageStep(2);
+      sub_slider_->setTickPosition(QSlider::TicksBelow);
+      sub_slider_->setTickInterval(2);
+      sub_slider_->setValue(6);
+      sub_slider_->setEnabled(false);
+      sub_slider_->setToolTip("locest가 최근 몇 초의 스캔(라이다 오도메트리 로컬맵 = 서브맵)을 맵에 맞추는지. "
+        "locest 실행 중에만 바뀜, 놓는 순간 적용 (재시작 불필요)");
+      sub_lbl_ = new QLabel("3.0 s");
+      sub_lbl_->setMinimumWidth(44);
+      sub_state_ = new QLabel;
+      sub_state_->setStyleSheet("color: gray;");
+      h->addWidget(sub_slider_, 1);
+      h->addWidget(sub_lbl_);
+      h->addWidget(sub_state_);
+      prof_grid_->addLayout(h, ar++, 1, 1, 4);
+      sub_synced_ = false;
+      connect(sub_slider_, &QSlider::valueChanged, this, [this](int val) {
+          sub_lbl_->setText(QString::number(val * 0.5, 'f', 1) + " s");
+          if (!sub_slider_->isSliderDown()) {subSend();}   // keyboard / click on the track
+        });
+      connect(sub_slider_, &QSlider::sliderReleased, this, [this] {subSend();});
     }
     if (r > 0) {
       // thin separator above each profile
@@ -591,13 +595,13 @@ void SystemPanel::joyRefresh()
 void SystemPanel::subRefresh()
 {
   // locest submap slider: read est.two_sub_T once when /locest appears, show the result of the last set
-  if (!pc_locest_) {return;}
+  if (!pc_locest_ || !sub_slider_) {return;}
   const bool up = pc_locest_->service_is_ready();
   if (!up) {
     sub_synced_ = false;
     sub_slider_->setEnabled(false);
     sub_state_->setStyleSheet("color: gray;");
-    sub_state_->setText("locest 꺼짐 (켜지면 현재 값을 읽어 옴)");
+    sub_state_->setText("(locest 꺼짐)");
     return;
   }
   const double r = sub_read_.exchange(-1.0);
@@ -609,15 +613,16 @@ void SystemPanel::subRefresh()
     sub_slider_->setEnabled(true);
     sub_synced_ = true;
     sub_state_->setStyleSheet("color: gray;");
-    sub_state_->setText("locest 현재 값");
+    sub_state_->setText("");
   }
   const int res = sub_result_.exchange(0);
   if (res == 1) {
     sub_state_->setStyleSheet("color:#2e7d32;");
-    sub_state_->setText("적용됨: " + sub_lbl_->text());
+    sub_state_->setText("적용됨");
   } else if (res == -1) {
     sub_state_->setStyleSheet("color:#c62828;");
-    sub_state_->setText("적용 실패 (locest가 est.two_sub_T를 모름 — 차 코드 업데이트 필요)");
+    sub_state_->setText("실패");
+    sub_state_->setToolTip("locest가 est.two_sub_T를 모름 — 차 코드 업데이트 필요");
   }
   const double now = nowSec();
   if (!sub_synced_ && now - sub_poll_ > 1.0) {
@@ -633,10 +638,10 @@ void SystemPanel::subRefresh()
 
 void SystemPanel::subSend()
 {
-  if (!pc_locest_ || !pc_locest_->service_is_ready() || !sub_synced_) {return;}
+  if (!pc_locest_ || !sub_slider_ || !pc_locest_->service_is_ready() || !sub_synced_) {return;}
   const double v = sub_slider_->value() * 0.5;
   sub_state_->setStyleSheet("color: gray;");
-  sub_state_->setText(QString("→ %1 s ...").arg(v, 0, 'f', 1));
+  sub_state_->setText("...");
   pc_locest_->set_parameters({rclcpp::Parameter("est.two_sub_T", v)},
     [this](std::shared_future<std::vector<rcl_interfaces::msg::SetParametersResult>> f) {
       bool ok = false;
