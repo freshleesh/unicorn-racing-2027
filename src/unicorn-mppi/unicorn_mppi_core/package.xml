@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>unicorn_mppi_core</name>
+  <version>0.1.0</version>
+  <description>
+    ROS-free MPPI core for the unicorn car: reference track, batched rollout with the
+    vehicle_dynamics model, critics, information-theoretic update, smoothing, fallback,
+    opponent prediction and static-obstacle filtering.
+  </description>
+  <maintainer email="nhgnhg250@gmail.com">nhg0209</maintainer>
+  <license>MIT</license>
+  <!-- include/unicorn_mppi_core/nav2_derived.hpp is derived from Apache-2.0 files of
+       Nav2 nav2_mppi_controller; see that header and LICENSE.Apache-2.0 -->
+  <license file="LICENSE.Apache-2.0">Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>vehicle_dynamics</depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
