@@ -17,7 +17,7 @@ profiles:
   locest_curve:
     label: "Localization (locest 2D, curve map + submap)"
     # the localization (the cell-map profile locest_cells was removed 2026-12-02). Map = the track-boundary curves
-    # maps/<map>/locest/curves.npz; estimate = lidar odometry on a 1 s local map (submap arg), matched to the curves at every scan
+    # maps/<map>/locest/curves.npz; estimate = lidar odometry on a 5 s local map (submap arg), matched to the curves at every scan
     # (submap length: slider in the RViz System panel, est.two_sub_T). Publishes /locest/odometry + TF map -> base_link.
     # Start: keep the car still ~1 s, then RViz "2D Pose Estimate". Curves shown in RViz on /locest/curves.
     cmd: "ros2 launch locest_ros locest.launch.py map:={map} source:=curve submap:={submap} child_frame:=base_link"
@@ -26,7 +26,7 @@ profiles:
     requires: [low_level]
     args:
       - {name: map, type: map, required: true, need: "locest/curves.npz"}
-      - {name: submap, type: float, default: "1.0", min: 0.5, max: 10.0}   # [s] submap length at start (live: slider below)
+      - {name: submap, type: float, default: "5.0", min: 0.5, max: 10.0}   # [s] submap length at start (live: slider below)
   locest_simple:
     label: "Localization (locest 2D, curve map, simple filter)"
     # the plain filter that ran well on the unchanged track: every scan matched to the curves, IMU yaw rate + wheel

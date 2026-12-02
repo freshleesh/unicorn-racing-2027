@@ -281,7 +281,7 @@ void SystemPanel::buildRows(const QJsonArray & profiles)
       row.args.push_back(aw);
     }
     if (name == "locest_curve") {
-      addLive(ar, "submap", "est.two_sub_T", 0.5, 2, 20, 1.0, "s",
+      addLive(ar, "submap", "est.two_sub_T", 0.5, 2, 20, 5.0, "s",
         "locest가 최근 몇 초의 스캔(라이다 오도메트리 로컬맵 = 서브맵)을 맵에 맞추는지");
     }
     if (name == "locest_curve" || name == "locest_simple") {
