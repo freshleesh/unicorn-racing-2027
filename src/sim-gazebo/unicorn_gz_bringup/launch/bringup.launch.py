@@ -1,0 +1,150 @@
+"""Gazebo simulator on the team interfaces: the car, a world built from a team map, and the VESC / cmd_gate chain.
+
+    source unicorn.sh && source src/sim-gazebo/sim_env.sh
+    ros2 launch unicorn_gz_bringup bringup.launch.py map:=map_1127_1959
+
+Publishes /scan, /microstrain/imu/data, /vesc/sensors/core, /vesc/odom, /clock, /sim/odom_truth, /sim/gt_state and
+(localization:=emulator) /locest/odometry with TF map -> base_link. Commands go to /drive (team cmd_gate).
+"""
+import glob
+import os
+import subprocess
+import sys
+
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import (DeclareLaunchArgument, ExecuteProcess, GroupAction, IncludeLaunchDescription,
+                            OpaqueFunction, SetEnvironmentVariable)
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node, PushRosNamespace, SetParameter
+
+MODEL_ARGS = ('mu_scale', 'mass_scale', 'cornering_scale_front', 'cornering_scale_rear', 'actuator_lag_scale',
+              'steer_delay', 'grip_scale', 'command_delay', 'lidar_noise_stddev')
+
+
+def _run(command):
+    done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise RuntimeError(f'{" ".join(command)}\n{done.stderr[-2000:]}')
+    return done.stdout.strip()
+
+
+def _gz_env():
+    """The gz launcher loads the system libprotobuf next to the conda gz libraries and crashes in transport discovery; preload the matching one."""
+    prefix = os.environ.get('CONDA_PREFIX', '')
+    found = sorted(glob.glob(os.path.join(prefix, 'lib', 'libprotobuf.so.*'))) if prefix else []
+    return {'LD_PRELOAD': found[0]} if found else {}
+
+
+def _setup(context):
+    arg = lambda name: LaunchConfiguration(name).perform(context)  # noqa: E731
+    flag = lambda name: arg(name).lower() in ('1', 'true')  # noqa: E731
+    ws = os.environ.get('UNICORN_WS')
+    if not ws:
+        raise RuntimeError('UNICORN_WS is not set: source unicorn.sh')
+    sys.path.insert(0, os.path.join(get_package_prefix('unicorn_gz_bringup'), 'lib', 'unicorn_gz_bringup'))
+    import sim_common
+
+    name = arg('map')
+    lib = lambda pkg, script: os.path.join(get_package_prefix(pkg), 'lib', pkg, script)  # noqa: E731
+    world = arg('world')
+    if world == 'auto':
+        command = [lib('unicorn_gz_worlds', 'map_to_world.py'),
+                   os.path.join(ws, 'maps', name, 'grid', f'{name}.yaml'),
+                   '--base-world', os.path.join(get_package_share_directory('unicorn_gz_worlds'), 'worlds', 'sensors_1ms.sdf'),
+                   '--downsample', arg('wall_collision_downsample')]
+        if arg('obstacles'):
+            command += ['--obstacles', arg('obstacles')]
+        world = _run(command)
+
+    raceline = sim_common.load_raceline(name)
+    x, y, yaw = sim_common.spawn_pose(raceline, float(arg('start_s')), float(arg('start_d')))
+    x = float(arg('spawn_x')) if arg('spawn_x') != 'auto' else x
+    y = float(arg('spawn_y')) if arg('spawn_y') != 'auto' else y
+    yaw = float(arg('spawn_yaw')) if arg('spawn_yaw') != 'auto' else yaw
+
+    model = [lib('unicorn_gz_description', 'gen_model.py'), f'--vehicle={arg("vehicle")}',
+             f'--surface={arg("surface")}', f'--perturbation={arg("perturbation")}']
+    model += [f'{key}:={arg(key)}' for key in MODEL_ARGS]
+    model_sdf = _run(model)
+
+    unicorn = get_package_share_directory('unicorn_bringup')
+    cfg = os.path.join(unicorn, 'config')
+    vesc_yaml = os.path.join(cfg, 'vesc.yaml')
+    gui = flag('gzgui')
+    gz = ExecuteProcess(cmd=['gz', 'sim', '-r', '-v', '1', *([] if gui else ['-s']), world, '--force-version', '8'],
+                        additional_env=_gz_env(), output='screen')
+    nodes = [
+        SetParameter(name='use_sim_time', value=True),
+        SetEnvironmentVariable('UNICORN_GZ_RTF_WATCHDOG', arg('rtf_watchdog')),
+        gz,
+        Node(package='ros_gz_sim', executable='create', name='spawn_unicorn_f110', output='screen',
+             arguments=['-file', model_sdf, '-name', 'unicorn_f110', '-x', str(x), '-y', str(y), '-z', '0.0', '-Y', str(yaw)]),
+        Node(package='ros_gz_bridge', executable='parameter_bridge', name='unicorn_gz_bridge', output='screen',
+             parameters=[{'config_file': os.path.join(get_package_share_directory('unicorn_gz_bringup'), 'config', 'bridge.yaml')}]),
+        Node(package='nav2_map_server', executable='map_server', name='map_server', output='screen',
+             parameters=[{'yaml_filename': os.path.join(ws, 'maps', name, 'grid', f'{name}.yaml')}]),
+        Node(package='nav2_lifecycle_manager', executable='lifecycle_manager', name='lifecycle_manager_map', output='screen',
+             parameters=[{'autostart': True, 'node_names': ['map_server']}]),
+        GroupAction([
+            PushRosNamespace('vesc'),
+            Node(package='vesc_ackermann', executable='ackermann_to_vesc_node', name='ackermann_to_vesc_node',
+                 output='screen', parameters=[vesc_yaml]),
+            Node(package='vesc_ackermann', executable='vesc_to_odom_node', name='vesc_to_odom_node',
+                 output='screen', parameters=[vesc_yaml]),
+        ]),
+        Node(package='unicorn_bringup', executable='cmd_gate', name='cmd_gate', output='screen',
+             parameters=[os.path.join(cfg, 'cmd_gate.yaml')]),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(unicorn, 'launch', 'low_level.launch.py')),
+            launch_arguments={'use_vesc': 'false', 'use_gl5': 'false', 'use_mid360': 'false',
+                              'use_microstrain': 'false'}.items()),
+        Node(package='unicorn_gz_bringup', executable='relocate.py', name='relocate', output='screen'),
+        Node(package='unicorn_gz_bringup', executable='sim_markers.py', name='sim_markers', output='screen',
+             parameters=[{'map': name, 'vehicle': arg('vehicle')}]),
+    ]
+    localization = arg('localization')
+    if localization == 'emulator':
+        nodes.append(Node(package='unicorn_gz_bringup', executable='localization_emulator.py', name='localization_emulator',
+                          output='screen', parameters=[{'preset': arg('preset'), 'seed': int(arg('seed'))}]))
+    elif localization == 'locest':
+        nodes.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(get_package_share_directory('locest_ros'), 'launch', 'locest.launch.py')),
+            launch_arguments={'map': name, 'maps_root': os.path.join(ws, 'maps'), 'child_frame': 'base_link',
+                              'init_from': '/sim/odom_truth'}.items()))
+    elif localization != 'none':
+        raise RuntimeError(f'localization:={localization} (emulator | locest | none)')
+    if arg('obstacles'):
+        nodes.append(Node(package='unicorn_gz_bringup', executable='gt_obstacles.py', name='gt_obstacles', output='screen',
+                          parameters=[{'obstacles_yaml': arg('obstacles'), 'map_dir': os.path.join(ws, 'maps', name, 'grid')}]))
+    if flag('rviz'):
+        nodes.append(ExecuteProcess(
+            cmd=['rviz2', '-d', os.path.join(get_package_share_directory('unicorn_gz_bringup'), 'rviz', 'sim.rviz')],
+            output='log'))
+    return nodes
+
+
+def generate_launch_description():
+    declare = lambda name, default, doc='': DeclareLaunchArgument(name, default_value=default, description=doc)  # noqa: E731
+    return LaunchDescription([
+        declare('map', 'map_1127_1959', 'folder in $UNICORN_WS/maps (grid/<map>.yaml and raceline/raceline.csv)'),
+        declare('world', 'auto', 'auto: walls from the map (cached in ~/.cache/unicorn_gz); or the path of a world sdf'),
+        declare('wall_collision_downsample', '2', 'NxN pooling of the wall collision boxes (the lidar sees the full-resolution mesh)'),
+        declare('obstacles', '', 'yaml of static box obstacles, see config/obstacles_example.yaml'),
+        declare('gzgui', 'false', 'Gazebo GUI; together with RViz it lowers the real-time factor a lot'),
+        declare('rviz', 'false', 'start RViz with rviz/sim.rviz'),
+        declare('vehicle', 'SIM', 'folder under src/unicorn-mppi/config: the simulated car'),
+        declare('surface', 'default', 'tyre file tires/<surface>.yaml'),
+        declare('localization', 'emulator', 'emulator: error model on /locest/odometry | locest: the real locest | none'),
+        declare('preset', 'moderate', 'emulator error: none | moderate | bad'),
+        declare('seed', '3', 'emulator and sensor noise seed'),
+        declare('start_s', '0.0', 'start position along the raceline [m]'),
+        declare('start_d', '0.0', 'start offset left of the raceline [m]'),
+        declare('spawn_x', 'auto'), declare('spawn_y', 'auto'), declare('spawn_yaw', 'auto'),
+        declare('perturbation', '', 'yaml of model perturbations, see config/perturbations/'),
+        *[declare(key, '') for key in MODEL_ARGS],
+        declare('rtf_watchdog', 'true', 'the plugin reports the real-time factor every 30 s'),
+        OpaqueFunction(function=_setup),
+    ])

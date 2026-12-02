@@ -1,0 +1,8 @@
+mu_scale: 0.7
+mass_scale: 1.15
+cornering_scale_front: 0.9
+cornering_scale_rear: 1.0
+actuator_lag_scale: 1.5
+steer_delay: 0.05           # steering transport delay [s] (replaces actuators.yaml)
+lidar_noise_stddev: 0.02    # [m]
+imu_noise_scale: 2.0

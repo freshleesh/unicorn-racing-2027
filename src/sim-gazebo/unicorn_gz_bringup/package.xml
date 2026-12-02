@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>unicorn_gz_bringup</name>
+  <version>0.1.0</version>
+  <description>
+    Launches the Gazebo simulator on the team interfaces (world from a team map, VESC chain and cmd_gate,
+    localization emulator), the /initialpose relocation node, and the closed-loop evaluation tools.
+  </description>
+  <maintainer email="nhgnhg250@gmail.com">nhg0209</maintainer>
+  <license>MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>unicorn_gz_worlds</exec_depend>
+  <exec_depend>unicorn_gz_description</exec_depend>
+  <exec_depend>unicorn_gz_plugins</exec_depend>
+  <exec_depend>unicorn_mppi_msgs</exec_depend>
+  <exec_depend>unicorn_vehicle_params</exec_depend>
+  <exec_depend>unicorn_bringup</exec_depend>
+  <exec_depend>vesc_ackermann</exec_depend>
+  <exec_depend>ros_gz_sim</exec_depend>
+  <exec_depend>ros_gz_bridge</exec_depend>
+  <exec_depend>nav2_map_server</exec_depend>
+  <exec_depend>nav2_lifecycle_manager</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>tf2_ros_py</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
