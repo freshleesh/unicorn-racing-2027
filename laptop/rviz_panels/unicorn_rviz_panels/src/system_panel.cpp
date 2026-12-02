@@ -604,16 +604,26 @@ void SystemPanel::subRefresh()
     sub_state_->setText("(locest 꺼짐)");
     return;
   }
+  // the value locest really uses, read every 2 s: after a locest restart (or a set that did not arrive) the slider
+  // follows the node instead of showing a value it does not run with (2026-12-02, rec_1202_1844)
   const double r = sub_read_.exchange(-1.0);
-  if (r > 0) {
-    sub_slider_->blockSignals(true);
-    sub_slider_->setValue(static_cast<int>(std::lround(r * 2.0)));
-    sub_slider_->blockSignals(false);
+  if (r > 0 && !sub_slider_->isSliderDown()) {
+    const int want = static_cast<int>(std::lround(r * 2.0));
+    if (!sub_synced_ || want != sub_slider_->value()) {
+      if (sub_synced_) {
+        sub_state_->setStyleSheet("color:#ef6c00;");
+        sub_state_->setText("locest 값으로 맞춤");
+      } else {
+        sub_state_->setStyleSheet("color: gray;");
+        sub_state_->setText("");
+      }
+      sub_slider_->blockSignals(true);
+      sub_slider_->setValue(want);
+      sub_slider_->blockSignals(false);
+    }
     sub_lbl_->setText(QString::number(r, 'f', 1) + " s");
     sub_slider_->setEnabled(true);
     sub_synced_ = true;
-    sub_state_->setStyleSheet("color: gray;");
-    sub_state_->setText("");
   }
   const int res = sub_result_.exchange(0);
   if (res == 1) {
@@ -622,10 +632,11 @@ void SystemPanel::subRefresh()
   } else if (res == -1) {
     sub_state_->setStyleSheet("color:#c62828;");
     sub_state_->setText("실패");
+    sub_synced_ = false;                    // read the real value again
     sub_state_->setToolTip("locest가 est.two_sub_T를 모름 — 차 코드 업데이트 필요");
   }
   const double now = nowSec();
-  if (!sub_synced_ && now - sub_poll_ > 1.0) {
+  if (!sub_slider_->isSliderDown() && now - sub_poll_ > (sub_synced_ ? 2.0 : 1.0)) {
     sub_poll_ = now;
     pc_locest_->get_parameters({"est.two_sub_T"}, [this](std::shared_future<std::vector<rclcpp::Parameter>> f) {
         try {
