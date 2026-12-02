@@ -43,6 +43,10 @@ std::vector<Waypoint> loadRacelineCsv(const std::string & path)
     out.push_back({v[column["x_m"]], v[column["y_m"]], v[column["d_left"]], v[column["d_right"]],
         v[column["vx_mps"]]});
   }
+  // the file repeats the first point at the end; Track closes the loop itself
+  if (out.size() > 2 && std::hypot(out.front().x - out.back().x, out.front().y - out.back().y) < 1e-3) {
+    out.pop_back();
+  }
   return out;
 }
 

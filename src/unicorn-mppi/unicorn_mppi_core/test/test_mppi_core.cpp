@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 #include <deque>
 #include <memory>
@@ -670,4 +671,52 @@ TEST(ObstacleFilter, SparseFlickerNeverConfirms)
   StaticObstacleFilter f;
   for (int i = 0; i < 40; ++i) {f.update(0.4 * i, {{4.0f, -2.0f, 0.3f}}, *t);}
   EXPECT_TRUE(f.confirmed(16.0).empty());
+}
+
+TEST(Raceline, LoadsNamedColumnsAndDropsTheRepeatedClosingPoint)
+{
+  const std::string path = ::testing::TempDir() + "raceline_test.csv";
+  {
+    std::ofstream f(path);
+    f << "s_m,x_m,y_m,psi_rad,kappa_radpm,vx_mps,ax_mps2,d_left,d_right\n"
+      << "0.0,0.0,0.0,0.0,0.0,3.0,0.0,0.7,0.4\n"
+      << "1.0,1.0,0.0,0.0,0.0,3.5,0.0,0.6,0.5\n"
+      << "2.0,1.0,1.0,0.0,0.0,2.5,0.0,0.6,0.5\n"
+      << "3.0,0.0,0.0,0.0,0.0,3.0,0.0,0.7,0.4\n";
+  }
+  const auto line = loadRacelineCsv(path);
+  ASSERT_EQ(line.size(), 3u);
+  EXPECT_DOUBLE_EQ(line[1].x, 1.0);
+  EXPECT_DOUBLE_EQ(line[1].speed, 3.5);
+  EXPECT_DOUBLE_EQ(line[0].d_left, 0.7);
+  EXPECT_DOUBLE_EQ(line[0].d_right, 0.4);
+  EXPECT_THROW(loadRacelineCsv(path + ".missing"), std::runtime_error);
+}
+
+// Same input as the old stack's core (built from its sources), compared bit for bit when it was written.
+TEST(Equivalence, ClosedLoopWithAnObstacleMatchesTheOldStack)
+{
+  Config c;
+  c.batch = 600;
+  c.threads = 1;
+  c.seed = 7;
+  Loop loop(c);
+  Environment env;
+  env.obstacles.push_back({4.0f, -2.0f, 0.2f});
+  const double golden[6][6] = {
+    {1.36524844, -1.95341661, 0.148458222, 1.680319, 0.135346845, 2.98010421},
+    {2.99293, -1.5575096, 0.13743523, 4.77859302, -0.115865551, 5.44267654},
+    {5.5205766, -1.73804481, -0.215914307, 5.16548629, 0.0481781922, 5.13843346},
+    {7.8965372, -1.92954112, 0.196858888, 3.90581722, 0.0903909728, 3.6014297},
+    {9.44920026, -1.08919102, 0.974466057, 3.5879155, 0.230638191, 3.59235072},
+    {9.63567589, 0.630859635, 2.01894764, 3.65831663, 0.185130298, 3.78220463}};
+  for (const auto & row : golden) {
+    loop.run(0.5, env);
+    EXPECT_NEAR(loop.car.state.x, row[0], 1e-4);
+    EXPECT_NEAR(loop.car.state.y, row[1], 1e-4);
+    EXPECT_NEAR(loop.car.state.yaw, row[2], 1e-4);
+    EXPECT_NEAR(loop.car.state.v.vx, row[3], 1e-4);
+    EXPECT_NEAR(loop.command.steer, row[4], 1e-4);
+    EXPECT_NEAR(loop.command.speed, row[5], 1e-4);
+  }
 }
