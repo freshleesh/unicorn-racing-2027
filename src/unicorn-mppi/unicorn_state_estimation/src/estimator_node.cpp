@@ -25,9 +25,9 @@ public:
     adapters_ = std::make_unique<Adapters>(*this, [this](const Measurement & z) {onMeasurement(z);});
     estimator_ = std::make_unique<Estimator>(adapters_->settings());
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>(
-      declare_parameter("output.topic", std::string("/state_estimate/odom")), 20);
+      declare_parameter("output.topic", std::string("/state_estimator/odom")), 20);
     diag_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>(
-      declare_parameter("output.diagnostics_topic", std::string("/state_estimate/diagnostics")), 10);
+      declare_parameter("output.diagnostics_topic", std::string("/state_estimator/diagnostics")), 10);
     map_frame_ = declare_parameter("output.frame_id", std::string("map"));
     child_frame_ = declare_parameter("output.child_frame_id", std::string("base_link"));
     adapters_->subscribe(*this);
