@@ -1,0 +1,26 @@
+# Known tyres the identification must recover: early peak (front 0.18, rear 0.22 rad), force falls to 65 % far beyond.
+meta:
+  status: unmeasured
+  measured_on: null
+  source: "identification test set, known truth"
+  fit_error: null
+tire:
+  mu: 1.05
+  front:
+    B: 6.945849
+    C: 1.55
+    D: 0.95
+    E: -1.0
+  rear:
+    B: 6.293994
+    C: 1.55
+    D: 1.05
+    E: -0.5
+  kx: 20.0
+  slip_v_ref: 0.5
+load_transfer:
+  tau: 0.02
+low_speed:
+  blend_v_low: 0.2
+  blend_v_high: 0.5
+  lateral_tau: 0.01

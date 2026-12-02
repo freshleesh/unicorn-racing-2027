@@ -1,0 +1,26 @@
+# Fy/Fz = -D sin(C atan(B a - E (B a - atan(B a)))) per axle, a = slip angle [rad].
+meta:
+  status: unverified
+  measured_on: null
+  source: "copy of SIM until the car tyres are fitted"
+  fit_error: null
+tire:
+  mu: 1.0489
+  front:
+    B: 3.145333
+    C: 1.5
+    D: 1.0489
+    E: 0.0
+  rear:
+    B: 3.637467
+    C: 1.5
+    D: 1.0489
+    E: 0.0
+  kx: 15.0
+  slip_v_ref: 0.5
+load_transfer:
+  tau: 0.02
+low_speed:
+  blend_v_low: 0.2
+  blend_v_high: 0.5
+  lateral_tau: 0.01

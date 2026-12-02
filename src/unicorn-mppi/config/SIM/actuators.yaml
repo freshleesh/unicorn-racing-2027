@@ -1,0 +1,22 @@
+# Steering angle and speed limits come from src/unicorn_bringup/config/cmd_gate.yaml.
+meta:
+  status: unmeasured
+  measured_on: null
+  source: "gym delays and gains converted (steering 2 steps at 80 Hz, speed P gain 10 * a_max / v_max)"
+  fit_error: null
+steering:
+  delay: 0.025
+  tau: 0.02
+  rate_max: 3.2
+  link_scale: 1.0
+  link_offset: 0.0
+speed:
+  tau_accel: 0.21
+  tau_decel: 0.0525
+  accel_limit: 9.51
+  decel_limit: 9.51
+  v_switch: 7.319
+command_timeout: 0.25
+resistance:
+  rolling_accel: 0.0
+  drag: 0.0

@@ -1,0 +1,22 @@
+# Known truth the identification must recover; deliberately unlike SIM. Steering linkage: wheel angle = 0.95 * command + 0.02 rad.
+meta:
+  status: unmeasured
+  measured_on: null
+  source: "identification test set, known truth"
+  fit_error: null
+steering:
+  delay: 0.035
+  tau: 0.030
+  rate_max: 2.5
+  link_scale: 0.95
+  link_offset: 0.02
+speed:
+  tau_accel: 0.30
+  tau_decel: 0.10
+  accel_limit: 5.0
+  decel_limit: 7.0
+  v_switch: 7.319
+command_timeout: 0.25
+resistance:
+  rolling_accel: 0.25
+  drag: 0.012

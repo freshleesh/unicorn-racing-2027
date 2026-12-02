@@ -1,0 +1,16 @@
+# Units: kg, m, kg m^2. Rigid-body values equal SIM: identification trusts vehicle.yaml.
+meta:
+  status: unmeasured
+  measured_on: null
+  source: "identification test set, same body as SIM"
+  fit_error: null
+mass: 3.47
+yaw_inertia: 0.04712
+cg_to_front: 0.15855
+cg_to_rear: 0.17145
+cg_height: 0.074
+track_front: 0.2032
+track_rear: 0.2032
+width_over_wheels: 0.2432
+body_width: 0.2032
+length: 0.58

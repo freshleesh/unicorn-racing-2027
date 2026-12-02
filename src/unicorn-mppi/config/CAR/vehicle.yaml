@@ -1,0 +1,17 @@
+# Units: kg, m, kg m^2. Wheelbase = cg_to_front + cg_to_rear must equal the wheelbase in vesc.yaml.
+# Measure mass, cg_to_front, cg_to_rear, cg_height and yaw_inertia before running MPPI on the car.
+meta:
+  status: unverified
+  measured_on: null
+  source: "old CAR values, origin unknown; cg_to_front/cg_to_rear rescaled from 0.162/0.145 (sum 0.307) to sum 0.33; track, widths: copied from SIM"
+  fit_error: null
+mass: 4.62
+yaw_inertia: 0.05797
+cg_to_front: 0.1741
+cg_to_rear: 0.1559
+cg_height: 0.014
+track_front: 0.2032
+track_rear: 0.2032
+width_over_wheels: 0.2432
+body_width: 0.2032
+length: 0.58
