@@ -21,8 +21,10 @@
 #include <gz/sim/Util.hh>
 #include <gz/sim/World.hh>
 #include <gz/sim/components/AngularVelocity.hh>
+#include <gz/sim/components/AngularVelocityCmd.hh>
 #include <gz/sim/components/Inertial.hh>
 #include <gz/sim/components/LinearVelocity.hh>
+#include <gz/sim/components/LinearVelocityCmd.hh>
 #include <gz/sim/components/Pose.hh>
 
 #include <sensor_msgs/msg/imu.hpp>
@@ -164,6 +166,12 @@ public:
     const gz::sim::UpdateInfo & info, gz::sim::EntityComponentManager & ecm) override
   {
     if (!configured_ || info.paused) {return;}
+    if (clear_velocity_cmd_) {
+      // The velocity commands set by a relocation stay until removed and would pin the body.
+      ecm.RemoveComponent<gz::sim::components::LinearVelocityCmd>(base_.Entity());
+      ecm.RemoveComponent<gz::sim::components::AngularVelocityCmd>(base_.Entity());
+      clear_velocity_cmd_ = false;
+    }
     const double dt = std::chrono::duration<double>(info.dt).count();
     if (dt <= 0.0) {return;}
     const double t = std::chrono::duration<double>(info.simTime).count();
@@ -282,6 +290,7 @@ private:
     model_.SetWorldPoseCmd(ecm, relocate_pose_);
     base_.SetLinearVelocity(ecm, gz::math::Vector3d::Zero);
     base_.SetAngularVelocity(ecm, gz::math::Vector3d::Zero);
+    clear_velocity_cmd_ = true;
     delayed_.clear();
     steering_.reset();
     speed_.reset(0.0);
@@ -641,6 +650,7 @@ private:
   const double gt_period_{0.01};
   double next_odom_{0.0}, next_gt_{0.0};
   bool relocate_new_{false};
+  bool clear_velocity_cmd_{false};
   gz::math::Pose3d relocate_pose_;
   double clock_period_{0.01};
   double next_clock_{0.0}, last_clock_{-1.0};

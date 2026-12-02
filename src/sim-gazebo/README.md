@@ -31,7 +31,8 @@ Commands go to `/drive`, exactly as on the car; any controller that publishes th
 | `localization` | `emulator` | `emulator`: error model on the true pose; `locest`: the real locest node on `/scan`, IMU and wheel; `none`. |
 | `preset`, `seed` | `moderate`, 3 | Emulator error: `none`, `moderate` (bias 2 cm / 2 cm / 0.3 deg, tau 2 s, noise, delay), `bad`. |
 | `obstacles` | | Yaml of static boxes (`config/obstacles_example.yaml`); also published as `/sim/gt_obstacles/poses`. |
-| `perturbation`, `mu_scale`, `mass_scale`, `command_delay`, ... | | Model perturbations (`config/perturbations/`), applied when the model is generated. |
+| `command_delay` | 0.01 | [s] Link delay behind the `cmd_gate` tick (gate hold about 10 ms + 10 ms = MPPI `apply_delay` 0.02). |
+| `perturbation`, `mu_scale`, `mass_scale`, ... | | Model perturbations (`config/perturbations/`), applied when the model is generated. |
 | `world` | `auto` | Generated from the map and cached in `~/.cache/unicorn_gz`; or the path of an sdf (the flat `sensors_1ms.sdf`). |
 | `rviz`, `gzgui` | false | RViz with `rviz/sim.rviz`; Gazebo client. **Gazebo GUI and RViz together lower the real-time factor a lot on the laptop.** |
 

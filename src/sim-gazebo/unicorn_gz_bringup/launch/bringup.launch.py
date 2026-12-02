@@ -21,7 +21,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, PushRosNamespace, SetParameter
 
 MODEL_ARGS = ('mu_scale', 'mass_scale', 'cornering_scale_front', 'cornering_scale_rear', 'actuator_lag_scale',
-              'steer_delay', 'grip_scale', 'command_delay', 'lidar_noise_stddev')
+              'steer_delay', 'grip_scale', 'command_delay', 'lidar_noise_stddev', 'imu_noise_scale', 'sensor_seed')
 
 
 def _run(command):
@@ -144,7 +144,8 @@ def generate_launch_description():
         declare('start_d', '0.0', 'start offset left of the raceline [m]'),
         declare('spawn_x', 'auto'), declare('spawn_y', 'auto'), declare('spawn_yaw', 'auto'),
         declare('perturbation', '', 'yaml of model perturbations, see config/perturbations/'),
-        *[declare(key, '') for key in MODEL_ARGS],
+        *[declare(key, '') for key in MODEL_ARGS if key != 'command_delay'],
+        declare('command_delay', '0.01', '[s] link delay behind the cmd_gate tick; with the gate hold (about 10 ms) it matches MPPI apply_delay 0.02'),
         declare('rtf_watchdog', 'true', 'the plugin reports the real-time factor every 30 s'),
         OpaqueFunction(function=_setup),
     ])

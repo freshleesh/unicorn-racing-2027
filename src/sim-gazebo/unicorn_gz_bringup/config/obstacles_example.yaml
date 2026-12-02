@@ -1,3 +1,4 @@
+# s: raceline arc length [m], d: offset to the left of the line [m], size: box x y z [m].
+# map_1127_1959 is about 0.5 m wide almost everywhere; only s 16..19 leaves room on the left.
 obstacles:
-  - {s: 8.0, d: 0.15, size: [0.30, 0.30, 0.30]}
-  - {s: 18.0, d: -0.20, size: [0.30, 0.20, 0.30]}
+  - {s: 17.5, d: -0.15, size: [0.30, 0.30, 0.30]}
