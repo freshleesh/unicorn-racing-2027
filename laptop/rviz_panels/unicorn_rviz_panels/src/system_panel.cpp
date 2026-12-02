@@ -1,6 +1,7 @@
 #include "system_panel.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <sys/types.h>
 #include <unistd.h>
@@ -27,6 +28,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSlider>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -105,6 +107,31 @@ SystemPanel::SystemPanel(QWidget * parent)
   connect(joy_stop_, &QPushButton::clicked, this, [this] {joyStop();});
   connect(joy_auto_cb_, &QCheckBox::toggled, this, [this](bool on) {joy_auto_ = on; Q_EMIT configChanged();});
 
+  auto * gb_sub = new QGroupBox("locest 서브맵 길이 (est.two_sub_T)");
+  auto * sub_lay = new QGridLayout(gb_sub);
+  sub_slider_ = new QSlider(Qt::Horizontal);
+  sub_slider_->setRange(2, 20);          // x 0.5 s -> 1.0 .. 10.0 s
+  sub_slider_->setSingleStep(1);
+  sub_slider_->setPageStep(2);
+  sub_slider_->setTickPosition(QSlider::TicksBelow);
+  sub_slider_->setTickInterval(2);
+  sub_slider_->setValue(6);
+  sub_slider_->setEnabled(false);
+  sub_slider_->setToolTip("locest가 최근 몇 초의 스캔(라이다 오도메트리 로컬맵)을 맵에 맞추는지. 놓는 순간 적용 (재시작 불필요)");
+  sub_lbl_ = new QLabel("3.0 s");
+  sub_lbl_->setMinimumWidth(48);
+  sub_state_ = new QLabel("locest 꺼짐");
+  sub_state_->setStyleSheet("color: gray;");
+  sub_lay->addWidget(sub_slider_, 0, 0);
+  sub_lay->addWidget(sub_lbl_, 0, 1);
+  sub_lay->addWidget(sub_state_, 1, 0, 1, 2);
+  sub_lay->setColumnStretch(0, 1);
+  connect(sub_slider_, &QSlider::valueChanged, this, [this](int v) {
+      sub_lbl_->setText(QString::number(v * 0.5, 'f', 1) + " s");
+      if (!sub_slider_->isSliderDown()) {subSend();}   // keyboard / click on the track
+    });
+  connect(sub_slider_, &QSlider::sliderReleased, this, [this] {subSend();});
+
   auto * gb_topic = new QGroupBox("센서 / 출력 (Hz)");
   topic_grid_ = new QGridLayout(gb_topic);
 
@@ -124,6 +151,7 @@ SystemPanel::SystemPanel(QWidget * parent)
   lay->addWidget(lbl_conn_);
   lay->addWidget(gb_sys);
   lay->addWidget(gb_prof);
+  lay->addWidget(gb_sub);
   lay->addWidget(gb_joy);
   lay->addWidget(lbl_msg_);
   lay->addWidget(gb_topic);
@@ -144,6 +172,7 @@ void SystemPanel::onInitialize()
       if (doc.isObject()) {status_ = doc.object(); t_status_ = nowSec();}
     });
   pub_ = node_->create_publisher<std_msgs::msg::String>("/unicorn_manager/cmd", 10);
+  pc_locest_ = std::make_shared<rclcpp::AsyncParametersClient>(node_, "/locest");
   joy_sub_ = node_->create_subscription<sensor_msgs::msg::Joy>(
     "/joy", rclcpp::SensorDataQoS(), [this](sensor_msgs::msg::Joy::ConstSharedPtr) {
       const double t = nowSec();
@@ -559,9 +588,67 @@ void SystemPanel::joyRefresh()
   joy_stop_->setEnabled(!pids.isEmpty());
 }
 
+void SystemPanel::subRefresh()
+{
+  // locest submap slider: read est.two_sub_T once when /locest appears, show the result of the last set
+  if (!pc_locest_) {return;}
+  const bool up = pc_locest_->service_is_ready();
+  if (!up) {
+    sub_synced_ = false;
+    sub_slider_->setEnabled(false);
+    sub_state_->setStyleSheet("color: gray;");
+    sub_state_->setText("locest 꺼짐 (켜지면 현재 값을 읽어 옴)");
+    return;
+  }
+  const double r = sub_read_.exchange(-1.0);
+  if (r > 0) {
+    sub_slider_->blockSignals(true);
+    sub_slider_->setValue(static_cast<int>(std::lround(r * 2.0)));
+    sub_slider_->blockSignals(false);
+    sub_lbl_->setText(QString::number(r, 'f', 1) + " s");
+    sub_slider_->setEnabled(true);
+    sub_synced_ = true;
+    sub_state_->setStyleSheet("color: gray;");
+    sub_state_->setText("locest 현재 값");
+  }
+  const int res = sub_result_.exchange(0);
+  if (res == 1) {
+    sub_state_->setStyleSheet("color:#2e7d32;");
+    sub_state_->setText("적용됨: " + sub_lbl_->text());
+  } else if (res == -1) {
+    sub_state_->setStyleSheet("color:#c62828;");
+    sub_state_->setText("적용 실패 (locest가 est.two_sub_T를 모름 — 차 코드 업데이트 필요)");
+  }
+  const double now = nowSec();
+  if (!sub_synced_ && now - sub_poll_ > 1.0) {
+    sub_poll_ = now;
+    pc_locest_->get_parameters({"est.two_sub_T"}, [this](std::shared_future<std::vector<rclcpp::Parameter>> f) {
+        try {
+          const auto ps = f.get();
+          if (!ps.empty() && ps[0].get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {sub_read_ = ps[0].as_double();}
+        } catch (...) {}
+      });
+  }
+}
+
+void SystemPanel::subSend()
+{
+  if (!pc_locest_ || !pc_locest_->service_is_ready() || !sub_synced_) {return;}
+  const double v = sub_slider_->value() * 0.5;
+  sub_state_->setStyleSheet("color: gray;");
+  sub_state_->setText(QString("→ %1 s ...").arg(v, 0, 'f', 1));
+  pc_locest_->set_parameters({rclcpp::Parameter("est.two_sub_T", v)},
+    [this](std::shared_future<std::vector<rcl_interfaces::msg::SetParametersResult>> f) {
+      bool ok = false;
+      try {const auto rs = f.get(); ok = !rs.empty() && rs[0].successful;} catch (...) {}
+      sub_result_ = ok ? 1 : -1;
+    });
+}
+
 void SystemPanel::refresh()
 {
   joyRefresh();
+  subRefresh();
   const double age = t_status_ < 0 ? 1e9 : nowSec() - t_status_;
   if (age > 3.0) {
     lbl_conn_->setText(led("#c62828") + " <b>차량 매니저 연결 안 됨</b> — 차량 와이파이 / unicorn-manager 서비스 확인");
@@ -853,7 +940,7 @@ void SystemPanel::save(rviz_common::Config config) const
 void SystemPanel::load(const rviz_common::Config & config)
 {
   rviz_common::Panel::load(config);
-  for (const char * p : {"locest_cells", "locest_curve", "ff_locest", "record/dir"}) {
+  for (const char * p : {"locest_curve", "ff_locest", "record/dir"}) {
     QString m;
     if (config.mapGetString(QString("map_") + p, &m)) {last_map_[p] = m;}
   }

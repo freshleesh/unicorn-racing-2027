@@ -4,6 +4,7 @@
 //   /unicorn_manager/cmd     std_msgs/String JSON {"op","profile","args"}
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <string>
 #include <vector>
@@ -25,6 +26,7 @@ class QLineEdit;
 class QPlainTextEdit;
 class QProcess;
 class QPushButton;
+class QSlider;
 class QTimer;
 class QWidget;
 
@@ -108,6 +110,16 @@ private:
   QComboBox * cb_log_;
   QPlainTextEdit * log_;
   QTimer * timer_;
+  // locest submap length (est.two_sub_T on /locest), 1-10 s in 0.5 s steps (2026-12-02)
+  void subRefresh();
+  void subSend();
+  QSlider * sub_slider_ = nullptr;
+  QLabel * sub_lbl_ = nullptr, * sub_state_ = nullptr;
+  std::shared_ptr<rclcpp::AsyncParametersClient> pc_locest_;
+  std::atomic<double> sub_read_{-1.0};   // value read from /locest (set in the ROS callback, applied in refresh)
+  std::atomic<int> sub_result_{0};       // 1 ok, -1 failed (set in the ROS callback)
+  bool sub_synced_ = false;
+  double sub_poll_ = -1;
 };
 
 }  // namespace unicorn_rviz_panels

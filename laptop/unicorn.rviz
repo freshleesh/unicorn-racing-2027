@@ -15,7 +15,6 @@ Panels:
     map_carto_localization: map_1121_1425
     map_ff_locest: map_1127_1959
     map_kiss_localization: map_1123_1442
-    map_locest_cells: map_1127_1959
     map_record/dir: ~/bags
   - Class: unicorn_rviz_panels/DriveCmd
     Name: DriveCmd

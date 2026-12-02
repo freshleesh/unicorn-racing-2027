@@ -14,22 +14,12 @@ profiles:
     label: "Low level (VESC, GL-5, IMU)"
     cmd: "ros2 launch unicorn_bringup low_level.launch.py"
     detect: [low_level.launch.py, vesc_driver_node, livox_ros_driver2_node, gl5_node, microstrain_inertial_driver_node, "unicorn_bringup/cmd_gate"]
-  locest_cells:
-    label: "Localization (locest 2D, 2D-mapper map)"
-    # GL-5 + IMU + wheel on maps/<map>/locest/map.npz (loc_data/locest/mapper.py, no 3D). Publishes
-    # /locest/odometry + TF map -> base_link (it IS the localization). Keep the car still ~1 s, then RViz
-    # "2D Pose Estimate".
-    # Drive on it: ff_controller pose_topic:=/locest/odometry.
-    cmd: "ros2 launch locest_ros locest.launch.py map:={map} source:=cells child_frame:=base_link"
-    detect: ["source:=cells"]
-    group: [locest, slam]
-    requires: [low_level]
-    args:
-      - {name: map, type: map, required: true, need: "locest/map.npz"}
   locest_curve:
-    label: "Localization (locest 2D, curve map)"
-    # same node, map = the two track-boundary curves maps/<map>/locest/curves.npz (loc_data/curvemap, 2026-11-28):
-    # thin walls, back-face check, gate 30 -> 10 cm. Curves shown in RViz on /locest/curves. Start like locest_cells.
+    label: "Localization (locest 2D, curve map + 3 s submap)"
+    # the localization (the cell-map profile locest_cells was removed 2026-12-02). Map = the track-boundary curves
+    # maps/<map>/locest/curves.npz; estimate = lidar odometry on a 3 s local map, matched to the curves at every scan
+    # (submap length: slider in the RViz System panel, est.two_sub_T). Publishes /locest/odometry + TF map -> base_link.
+    # Start: keep the car still ~1 s, then RViz "2D Pose Estimate". Curves shown in RViz on /locest/curves.
     cmd: "ros2 launch locest_ros locest.launch.py map:={map} source:=curve child_frame:=base_link"
     detect: ["source:=curve"]
     group: [locest, slam]
@@ -38,13 +28,13 @@ profiles:
       - {name: map, type: map, required: true, need: "locest/curves.npz"}
   ff_locest:
     label: "Controller (ff, raceline) on locest"
-    # same controller, pose from /locest/odometry (locest_cells or locest_curve must run).
+    # same controller, pose from /locest/odometry (locest_curve must run).
     # Start locest first: car still ~1 s, then RViz "2D Pose Estimate". Live: ros2 param set /ff_controller ...
     cmd: "ros2 launch unicorn_control ff_locest.launch.py map:={map} speed_scale:={speed_scale}"
     detect: [ff_locest.launch.py]
     group: ff
     requires: [low_level]
-    requires_any: [locest_cells, locest_curve]
+    requires_any: [locest_curve]
     args:
       - {name: map, type: map, required: true, need: "raceline/raceline.csv"}
       - {name: speed_scale, type: float, default: "0.3", min: 0.0, max: 1.0}   # x raceline speed (live: ros2 param set /ff_controller speed_scale)
