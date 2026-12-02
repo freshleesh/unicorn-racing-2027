@@ -116,7 +116,8 @@ private:
   {
     QSlider * slider = nullptr;
     QLabel * value = nullptr, * state = nullptr;
-    std::string param;
+    std::string node, param;   // e.g. /locest est.two_sub_T, /obstacles margin
+    bool integer = false;      // integer parameter (sent and read as int)
     double step = 0.5;
     QString unit;
     bool synced = false;
@@ -124,8 +125,10 @@ private:
     std::shared_ptr<std::atomic<double>> read;   // value read from /locest (set in the ROS callback, applied in refresh)
     std::shared_ptr<std::atomic<int>> result;    // 1 ok, -1 failed (set in the ROS callback)
   };
-  void addLive(int & row, const QString & label, const std::string & param, double step, int lo, int hi,
-    double init, const QString & unit, const QString & tip);
+  void addLive(int & row, const QString & label, const std::string & node, const std::string & param, double step,
+    int lo, int hi, double init, const QString & unit, const QString & tip, bool integer = false);
+  std::shared_ptr<rclcpp::AsyncParametersClient> paramClient(const std::string & node);
+  std::map<std::string, std::shared_ptr<rclcpp::AsyncParametersClient>> pcs_;
   void liveRefresh();
   void liveSend(size_t i);
   std::vector<LiveSlider> live_;

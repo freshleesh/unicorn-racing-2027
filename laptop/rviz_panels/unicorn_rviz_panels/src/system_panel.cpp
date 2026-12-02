@@ -281,12 +281,18 @@ void SystemPanel::buildRows(const QJsonArray & profiles)
       row.args.push_back(aw);
     }
     if (name == "locest_curve") {
-      addLive(ar, "submap", "est.two_sub_T", 0.5, 2, 20, 5.0, "s",
+      addLive(ar, "submap", "/locest", "est.two_sub_T", 0.5, 2, 20, 5.0, "s",
         "locest가 최근 몇 초의 스캔(라이다 오도메트리 로컬맵 = 서브맵)을 맵에 맞추는지");
     }
     if (name == "locest_curve" || name == "locest_simple") {
-      addLive(ar, "scan range", "est.max_range", 0.5, 4, 30, 12.0, "m",
+      addLive(ar, "scan range", "/locest", "est.max_range", 0.5, 4, 30, 12.0, "m",
         "locest가 쓰는 스캔 최대 거리 (이보다 먼 빔은 버림)");
+    }
+    if (name == "obstacles") {
+      addLive(ar, "margin", "/obstacles", "margin", 0.05, 0, 12, 0.30, "m",
+        "맵 경계에서 이만큼 트랙 안쪽에 있는 스캔 점만 장애물 후보 (벽 오차 / 위치 오차를 흡수)");
+      addLive(ar, "confirm", "/obstacles", "confirm", 1.0, 1, 20, 3.0, "scans",
+        "같은 물체가 이만큼 연속 스캔에서 보여야 장애물로 취급", true);
     }
     if (r > 0) {
       // thin separator above each profile
@@ -571,12 +577,19 @@ void SystemPanel::joyRefresh()
   joy_stop_->setEnabled(!pids.isEmpty());
 }
 
-void SystemPanel::addLive(int & row, const QString & label, const std::string & param, double step, int lo, int hi,
-  double init, const QString & unit, const QString & tip)
+std::shared_ptr<rclcpp::AsyncParametersClient> SystemPanel::paramClient(const std::string & node)
+{
+  auto & c = pcs_[node];
+  if (!c && node_) {c = std::make_shared<rclcpp::AsyncParametersClient>(node_, node);}
+  return c;
+}
+
+void SystemPanel::addLive(int & row, const QString & label, const std::string & node, const std::string & param,
+  double step, int lo, int hi, double init, const QString & unit, const QString & tip, bool integer)
 {
   // a live /locest parameter as a slider line under a profile row, like an argument line (2026-12-02)
   LiveSlider ls;
-  ls.param = param; ls.step = step; ls.unit = unit;
+  ls.node = node; ls.param = param; ls.integer = integer; ls.step = step; ls.unit = unit;
   ls.read = std::make_shared<std::atomic<double>>(-1.0);
   ls.result = std::make_shared<std::atomic<int>>(0);
   auto * h = new QHBoxLayout;
@@ -590,7 +603,7 @@ void SystemPanel::addLive(int & row, const QString & label, const std::string & 
   ls.slider->setValue(static_cast<int>(std::lround(init / step)));
   ls.slider->setEnabled(false);
   ls.slider->setToolTip(tip + ". locest 실행 중에만 바뀜, 놓는 순간 적용 (재시작 불필요)");
-  ls.value = new QLabel(QString::number(init, 'f', 1) + " " + unit);
+  ls.value = new QLabel(QString::number(init, 'f', integer ? 0 : (step < 0.1 ? 2 : 1)) + " " + unit);
   ls.value->setMinimumWidth(48);
   ls.state = new QLabel;
   ls.state->setStyleSheet("color: gray;");
@@ -603,7 +616,7 @@ void SystemPanel::addLive(int & row, const QString & label, const std::string & 
   connect(ls.slider, &QSlider::valueChanged, this, [this, i](int val) {
       if (i >= live_.size()) {return;}
       auto & l = live_[i];
-      l.value->setText(QString::number(val * l.step, 'f', 1) + " " + l.unit);
+      l.value->setText(QString::number(val * l.step, 'f', l.integer ? 0 : (l.step < 0.1 ? 2 : 1)) + " " + l.unit);
       if (!l.slider->isSliderDown()) {liveSend(i);}   // keyboard / click on the track
     });
   connect(ls.slider, &QSlider::sliderReleased, this, [this, i] {liveSend(i);});
@@ -613,15 +626,16 @@ void SystemPanel::liveRefresh()
 {
   // every slider follows the value locest really uses (read every 2 s): after a locest restart, or a set that did
   // not arrive, it shows the node's value, not a stale one (2026-12-02, rec_1202_1844)
-  if (!pc_locest_) {return;}
-  const bool up = pc_locest_->service_is_ready();
   const double now = nowSec();
   for (auto & l : live_) {
+    auto pc = paramClient(l.node);
+    if (!pc) {continue;}
+    const bool up = pc->service_is_ready();
     if (!up) {
       l.synced = false;
       l.slider->setEnabled(false);
       l.state->setStyleSheet("color: gray;");
-      l.state->setText("(locest 꺼짐)");
+      l.state->setText(QString::fromStdString("(" + l.node.substr(1) + " 꺼짐)"));
       continue;
     }
     const double r = l.read->exchange(-1.0);
@@ -634,7 +648,7 @@ void SystemPanel::liveRefresh()
         l.slider->setValue(want);
         l.slider->blockSignals(false);
       }
-      l.value->setText(QString::number(r, 'f', 1) + " " + l.unit);
+      l.value->setText(QString::number(r, 'f', l.integer ? 0 : (l.step < 0.1 ? 2 : 1)) + " " + l.unit);
       l.slider->setEnabled(true);
       l.synced = true;
     }
@@ -645,16 +659,18 @@ void SystemPanel::liveRefresh()
     } else if (res == -1) {
       l.state->setStyleSheet("color:#c62828;");
       l.state->setText("실패");
-      l.state->setToolTip(QString::fromStdString("locest가 " + l.param + "를 모름 — 차 코드 업데이트 필요"));
+      l.state->setToolTip(QString::fromStdString(l.node + " 가 " + l.param + " 를 모름 — 차 코드 업데이트 필요"));
       l.synced = false;                    // read the real value again
     }
     if (!l.slider->isSliderDown() && now - l.poll > (l.synced ? 2.0 : 1.0)) {
       l.poll = now;
       auto rd = l.read;
-      pc_locest_->get_parameters({l.param}, [rd](std::shared_future<std::vector<rclcpp::Parameter>> f) {
+      pc->get_parameters({l.param}, [rd](std::shared_future<std::vector<rclcpp::Parameter>> f) {
           try {
             const auto ps = f.get();
-            if (!ps.empty() && ps[0].get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {*rd = ps[0].as_double();}
+            if (ps.empty()) {return;}
+            if (ps[0].get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) {*rd = ps[0].as_double();}
+            if (ps[0].get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) {*rd = static_cast<double>(ps[0].as_int());}
           } catch (...) {}
         });
     }
@@ -663,12 +679,16 @@ void SystemPanel::liveRefresh()
 
 void SystemPanel::liveSend(size_t i)
 {
-  if (i >= live_.size() || !pc_locest_ || !pc_locest_->service_is_ready() || !live_[i].synced) {return;}
+  if (i >= live_.size() || !live_[i].synced) {return;}
   auto & l = live_[i];
+  auto pc = paramClient(l.node);
+  if (!pc || !pc->service_is_ready()) {return;}
   l.state->setStyleSheet("color: gray;");
   l.state->setText("...");
   auto res = l.result;
-  pc_locest_->set_parameters({rclcpp::Parameter(l.param, l.slider->value() * l.step)},
+  const auto p = l.integer ? rclcpp::Parameter(l.param, static_cast<int64_t>(l.slider->value() * l.step + 0.5))
+                           : rclcpp::Parameter(l.param, l.slider->value() * l.step);
+  pc->set_parameters({p},
     [res](std::shared_future<std::vector<rcl_interfaces::msg::SetParametersResult>> f) {
       bool ok = false;
       try {const auto rs = f.get(); ok = !rs.empty() && rs[0].successful;} catch (...) {}
@@ -971,7 +991,7 @@ void SystemPanel::save(rviz_common::Config config) const
 void SystemPanel::load(const rviz_common::Config & config)
 {
   rviz_common::Panel::load(config);
-  for (const char * p : {"locest_curve", "locest_simple", "ff_locest", "record/dir"}) {
+  for (const char * p : {"locest_curve", "locest_simple", "obstacles", "ff_locest", "record/dir"}) {
     QString m;
     if (config.mapGetString(QString("map_") + p, &m)) {last_map_[p] = m;}
   }

@@ -37,6 +37,20 @@ profiles:
     requires: [low_level]
     args:
       - {name: map, type: map, required: true, need: "locest/curves.npz"}
+  obstacles:
+    label: "Obstacles (scan inside the race area)"
+    # obstacle_node (locest_ros/obstacles.py, 2026-12-02): scan points more than `margin` into the track from the curve
+    # map, clustered, kept once seen in `confirm` scans. /obstacles/markers, /obstacles/poses, /obstacles/points.
+    # Uses the locest pose: start a Localization first. margin / confirm also live from the sliders below.
+    cmd: "ros2 launch locest_ros obstacles.launch.py map:={map} margin:={margin} confirm:={confirm}"
+    detect: [obstacles.launch.py, obstacle_node]
+    group: obstacles
+    requires: [low_level]
+    requires_any: [locest_curve, locest_simple]
+    args:
+      - {name: map, type: map, required: true, need: "locest/curves.npz"}
+      - {name: margin, type: float, default: "0.30", min: 0.0, max: 1.0}   # [m] into the track from the boundary
+      - {name: confirm, type: int, default: "3"}                            # scans before a cluster counts as an obstacle
   ff_locest:
     label: "Controller (ff, raceline) on locest"
     # same controller, pose from /locest/odometry (locest_curve or locest_simple must run).
