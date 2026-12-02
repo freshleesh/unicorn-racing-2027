@@ -25,4 +25,14 @@ ros2 launch unicorn_bringup low_level.launch.py
 Static TFs: `src/unicorn_bringup/config/sensors_tf.yaml` (calibration notes inside).
 Launch args: `use_vesc`, `use_gl5`, `use_mid360`, `use_microstrain` (all default true).
 
+## State estimation (`src/slam/locest_ros`) — see its [README](src/slam/locest_ros/README.md)
+
+| Topic | Type | What |
+|---|---|---|
+| `/locest/odometry` (+ TF `map -> base_link`) | nav_msgs/Odometry | car pose in the raceline `map` frame (~100 Hz), speed from lidar odometry |
+| `/obstacles/tracks` | std_msgs/Float32MultiArray | obstacles on the track, rows `[id, x, y, vx, vy, radius, hits, missed]` |
+| `/locest/submap`, `/locest/path_current`, `/locest/path_previous`, `/obstacles/markers` | | RViz / debug |
+
+Manager profiles: `locest_curve` (localization), `obstacles` (needs a localization). Live tuning: RViz System panel sliders.
+
 Third-party sources under `src/drivers`: see `src/drivers/VENDORED.md`.
