@@ -1,0 +1,39 @@
+limits:
+  sim: {speed_max: 7.0, steer_max: 0.38, geofence_radius: 70.0, estimate_timeout: 0.15}
+  car: {speed_max: 3.0, steer_max: 0.35, geofence_radius: 8.0, estimate_timeout: 0.15}
+car:
+  # maneuvers marked `car: false` run on the car only if listed here
+  enable: []
+  per_maneuver: {}
+
+sequence:
+  - {name: settle, type: hold, speed: 0.0, duration: 2.0}
+  - {name: steer_steps_1ms, type: steer_steps, speed: 1.0, step_duration: 1.0,
+     amplitudes: [0.1, -0.1, 0.2, -0.2, 0.3, -0.3, 0.38, -0.38, 0.05, -0.05, 0.25, 0.0]}
+  - {name: steer_steps_2ms, type: steer_steps, speed: 2.0, step_duration: 1.0,
+     amplitudes: [0.1, -0.1, 0.2, -0.2, 0.3, -0.3, 0.35, -0.35, 0.05, -0.05, 0.15, 0.0]}
+  - {name: back_1, type: goto, x: 0.0, y: 0.0, speed: 2.0}
+  - {name: speed_steps, type: speed_steps, step_duration: 1.5,
+     levels: [1.5, 3.0, 1.0, 4.5, 2.0, 5.5, 0.0, 3.0, 0.0]}
+  - {name: back_2, type: goto, x: 0.0, y: 0.0, speed: 2.0}
+  # ---- rolling and air resistance (needs a way to release the motor: sim only here)
+  - {name: coast, type: coast, speed: 6.0, accel_duration: 3.0, duration: 4.0}
+  - {name: back_coast, type: goto, x: 0.0, y: 0.0, speed: 2.0}
+  - {name: coast_slow, type: coast, speed: 2.5, accel_duration: 2.0, duration: 3.0}
+  - {name: back_3, type: goto, x: 0.0, y: 0.0, speed: 2.0}
+  - {name: ramp_steer_left, type: ramp_steer, speed: 2.5, angle: 0.38, duration: 10.0}
+  - {name: ramp_steer_right, type: ramp_steer, speed: 3.5, angle: -0.3, duration: 10.0}
+  - {name: back_4, type: goto, x: 0.0, y: 0.0, speed: 2.0}
+  - {name: circle_accel_left, type: circle_accel, radius: 2.5, speed_from: 1.5,
+     speed_to: 5.5, duration: 14.0}
+  - {name: back_5, type: goto, x: 0.0, y: 0.0, speed: 2.0}
+  - {name: circle_accel_right, type: circle_accel, radius: -2.5, speed_from: 1.5,
+     speed_to: 5.5, duration: 14.0}
+  - {name: back_6, type: goto, x: 0.0, y: 0.0, speed: 2.0}
+  - {name: slalom, type: slalom, speed: 3.0, amplitude: 0.25, frequency: 0.8, duration: 8.0}
+  - {name: slalom_fast, type: slalom, speed: 4.5, amplitude: 0.2, frequency: 1.2, duration: 6.0}
+  - {name: back_7, type: goto, x: 0.0, y: 0.0, speed: 2.0}
+  # ---- past the peak: flicks with throttle pulses (sim; on the car only if enabled)
+  - {name: beyond_peak, type: beyond_peak, car: false, speed: 4.5, boost_speed: 6.5,
+     angle: 0.38, period: 1.6, duration: 9.6}
+  - {name: stop, type: hold, speed: 0.0, duration: 2.0}
