@@ -4,6 +4,7 @@
 
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/empty.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
 
 #include "adapters.hpp"
@@ -31,6 +32,14 @@ public:
     map_frame_ = declare_parameter("output.frame_id", std::string("map"));
     child_frame_ = declare_parameter("output.child_frame_id", std::string("base_link"));
     adapters_->subscribe(*this);
+    reset_sub_ = create_subscription<std_msgs::msg::Empty>(
+      declare_parameter("reset_topic", std::string("/state_estimator/reset")), 5,
+      [this](std_msgs::msg::Empty::ConstSharedPtr) {
+        estimator_ = std::make_unique<Estimator>(adapters_->settings());
+        calibrated_ = false;
+        segment_ = 0;
+        RCLCPP_INFO(get_logger(), "reset");
+      });
     const auto & s = adapters_->settings();
     RCLCPP_INFO(
       get_logger(), "IMU %s (lever %.3f, %.3f m from the CoG), pose %s [%s]%s, wheel %s%s",
@@ -115,6 +124,7 @@ private:
   std::string map_frame_, child_frame_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr diag_pub_;
+  rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr reset_sub_;
 };
 
 }  // namespace unicorn_se
