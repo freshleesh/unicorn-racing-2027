@@ -59,6 +59,8 @@ TEST_F(Files, TeamFilesAreTheSourceOfTheLimitsAndTheCalibration)
   EXPECT_EQ(v.vesc.erpm_gain, 4675.0);
   EXPECT_EQ(v.vesc.servo.gain, -1.0);
   EXPECT_EQ(v.vesc.servo.offset, 0.463);
+  EXPECT_LT(v.vesc.servo_min, v.vesc.servo_max);
+  EXPECT_EQ(v.vesc.speed_max, -v.vesc.speed_min);
   EXPECT_EQ(v.v.s_max, v.gate.max_steering_left);
   EXPECT_EQ(v.v.s_min, -v.gate.max_steering_right);
   EXPECT_EQ(v.v.v_max, v.gate.max_speed);
@@ -125,7 +127,8 @@ TEST_F(Files, AWheelbaseThatDisagreesWithVescYamlFails)
   write(ws / "src/unicorn_bringup/config/vesc.yaml",
     "/**:\n  ros__parameters:\n    speed_to_erpm_gain: 4675.0\n    speed_to_erpm_offset: 0.0\n"
     "    steering_angle_to_servo_gain: -1.0\n    steering_angle_to_servo_offset: 0.463\n"
-    "    wheelbase: 0.307\n");
+    "    wheelbase: 0.307\n    servo_min: 0.06\n    servo_max: 0.89\n"
+    "    speed_min: -46750.0\n    speed_max: 46750.0\n");
   setenv("UNICORN_WS", ws.c_str(), 1);
   try {
     loadVehicle("X");

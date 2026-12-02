@@ -153,6 +153,7 @@ struct VescFile
   double erpm_gain{0.0}, erpm_offset{0.0};
   ServoMap servo;
   double wheelbase{0.0};
+  double servo_min{0.0}, servo_max{1.0}, speed_min{0.0}, speed_max{0.0};
 };
 
 inline VescFile loadVescFile(const std::string & path)
@@ -162,7 +163,7 @@ inline VescFile loadVescFile(const std::string & path)
   auto num = [&](const char * key) {return files_detail::at(p, path, key).as<double>();};
   return {num("speed_to_erpm_gain"), num("speed_to_erpm_offset"),
     {num("steering_angle_to_servo_gain"), num("steering_angle_to_servo_offset")},
-    num("wheelbase")};
+    num("wheelbase"), num("servo_min"), num("servo_max"), num("speed_min"), num("speed_max")};
 }
 
 /// Team command limits (src/unicorn_bringup/config/cmd_gate.yaml).
