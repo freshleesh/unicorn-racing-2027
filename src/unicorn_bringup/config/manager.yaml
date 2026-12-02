@@ -63,6 +63,19 @@ profiles:
     args:
       - {name: map, type: map, required: true, need: "raceline/raceline.csv"}
       - {name: speed_scale, type: float, default: "0.3", min: 0.0, max: 1.0}   # x raceline speed (live: ros2 param set /ff_controller speed_scale)
+  mppi:
+    label: "Controller (MPPI, raceline) on locest"
+    # state estimator + MPPI (unicorn_mppi), output /drive -> cmd_gate. Needs a localization (/locest/odometry) and
+    # the vehicle files in src/unicorn-mppi/config/<vehicle>. Live: ros2 param set /mppi <weight> <value>
+    cmd: "ros2 launch unicorn_mppi mppi.launch.py map:={map} vehicle:={vehicle} speed_scale:={speed_scale}"
+    detect: [mppi.launch.py]
+    group: ff
+    requires: [low_level]
+    requires_any: [locest_curve, locest_simple]
+    args:
+      - {name: map, type: map, required: true, need: "raceline/raceline.csv"}
+      - {name: vehicle, type: name, default: "CAR"}
+      - {name: speed_scale, type: float, default: "0.3", min: 0.0, max: 1.0}   # x raceline speed
   record:
     label: "Bag record"
     cmd: "mkdir -p {dir} && exec ros2 bag record -s mcap -o {dir}/{name} -a"   # all topics (2026-11-27)
