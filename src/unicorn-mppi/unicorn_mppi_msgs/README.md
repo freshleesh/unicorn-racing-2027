@@ -1,0 +1,6 @@
+# unicorn_mppi_msgs
+
+| Message | Publisher | Content |
+|---|---|---|
+| `MppiDiagnostics` | `mppi_node` on `/mppi/diagnostics` | Cycle validity and braking reason, solve time, delays, predicted `s`/`d`, command, ESS, per-term costs, obstacles used. |
+| `GtState` | the Gazebo plugin on `/sim/gt_state` | True body state, tyre slips and forces, accelerations; for evaluation only. |
