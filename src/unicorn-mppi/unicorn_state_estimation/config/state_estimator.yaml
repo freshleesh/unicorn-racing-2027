@@ -1,0 +1,28 @@
+state_estimator:
+  ros__parameters:
+    imu:
+      topic: /microstrain/imu/data
+      time_offset: 0.0
+      accel_scale: 1.0
+      gyro_std: 0.004
+      accel_noise_std: 0.1
+      mount_frame: imu_link
+    pose:
+      topic: /locest/odometry
+      type: odometry
+      time_offset: 0.0
+      reference_frame: base_link
+      use_message_covariance: true
+      # locest publishes at IMU rate; only about one in three outputs follows a scan update
+      min_interval: 0.025
+      std_x: 0.03
+      std_y: 0.03
+      std_yaw: 0.0087
+    wheel:
+      topic: /vesc/sensors/core
+      type: vesc_state
+    command:
+      topic: /vesc/ackermann_cmd
+    init:
+      static_calibration: true
+      static_seconds: 2.0
