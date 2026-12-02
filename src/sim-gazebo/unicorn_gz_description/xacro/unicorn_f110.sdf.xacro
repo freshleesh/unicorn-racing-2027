@@ -1,0 +1,352 @@
+<?xml version="1.0"?>
+<sdf xmlns:xacro="http://www.ros.org/wiki/xacro" version="1.10">
+
+  <xacro:include filename="macros/inertia.xacro"/>
+
+  <xacro:arg name="vehicle"          default="SIM"/>
+  <xacro:arg name="surface"          default="default"/>
+  <xacro:arg name="vehicle_yaml"     default=""/>
+  <xacro:arg name="actuators_yaml"   default=""/>
+  <xacro:arg name="sensors_tf_yaml"  default=""/>
+  <xacro:arg name="cmd_gate_yaml"    default=""/>
+  <xacro:arg name="model_name"    default="unicorn_f110"/>
+
+  <xacro:arg name="tyre_plugin"      default="true"/>
+  <xacro:arg name="mu_scale"              default="1.0"/>
+  <xacro:arg name="mass_scale"            default="1.0"/>
+  <xacro:arg name="cornering_scale_front" default="1.0"/>
+  <xacro:arg name="cornering_scale_rear"  default="1.0"/>
+  <xacro:arg name="actuator_lag_scale"    default="1.0"/>
+  <xacro:arg name="steer_delay"           default="-1.0"/>  <!-- [s]; -1: actuators.yaml -->
+  <xacro:arg name="grip_scale"            default="1.0"/>
+  <xacro:arg name="command_delay"         default="0.0"/>   <!-- [s] -->
+
+  <xacro:arg name="imu_rate"            default="100"/>
+  <xacro:arg name="imu_delay"           default="0.002"/>  <!-- [s] -->
+  <xacro:arg name="imu_accel_noise"     default="0.10"/>   <!-- m/s^2 per sample -->
+  <xacro:arg name="imu_gyro_noise"      default="0.003"/>  <!-- rad/s per sample -->
+  <xacro:arg name="imu_accel_walk"      default="0.002"/>  <!-- m/s^2 /sqrt(s) -->
+  <xacro:arg name="imu_gyro_walk"       default="0.00005"/> <!-- rad/s /sqrt(s) -->
+  <xacro:arg name="imu_accel_bias_x"    default="0.12"/>
+  <xacro:arg name="imu_accel_bias_y"    default="-0.08"/>
+  <xacro:arg name="imu_accel_bias_z"    default="0.05"/>
+  <xacro:arg name="imu_gyro_bias_x"     default="0.002"/>
+  <xacro:arg name="imu_gyro_bias_y"     default="-0.001"/>
+  <xacro:arg name="imu_gyro_bias_z"     default="0.007"/>
+  <xacro:arg name="vesc_core_rate"      default="50"/>
+  <xacro:arg name="vesc_core_delay"     default="0.001"/>
+  <xacro:arg name="erpm_noise"          default="30.0"/>   <!-- ERPM, about 0.009 m/s -->
+  <xacro:arg name="sensor_seed"         default="1"/>
+  <xacro:arg name="sensors"      default="true"/>
+  <xacro:arg name="static_model" default="false"/>
+  <xacro:property name="with_sensors" value="$(arg sensors)"/>
+  <xacro:property name="is_static"    value="$(arg static_model)"/>
+  <xacro:arg name="lidar_topic" default="scan"/>
+  <xacro:arg name="motor_topic"      default="/vesc/commands/motor/speed"/>
+  <xacro:arg name="servo_topic"      default="/vesc/commands/servo/position"/>
+  <xacro:arg name="truth_odom_topic" default="/sim/odom_truth"/>
+  <xacro:arg name="gt_topic"         default="/sim/gt_state"/>
+
+  <xacro:arg name="wheel_radius" default="0.05"/>
+  <xacro:arg name="wheel_width"  default="0.04"/>
+
+  <xacro:arg name="wheel_mass" default="0.1"/>
+  <xacro:arg name="steer_mass" default="0.01"/>
+  <xacro:arg name="lidar_mass" default="0.05"/>
+
+  <xacro:arg name="track_width" default="0.0"/>
+  <!-- Body visual/collision box height. Visual only; does not enter the inertia,
+       which comes from vehicle.yaml. -->
+  <xacro:arg name="body_height" default="0.10"/>
+
+  <xacro:arg name="lidar_samples"      default="1500"/>
+  <xacro:arg name="lidar_fov"          default="4.71238898038469"/>  <!-- [rad] GL-5: 270 deg -->
+  <xacro:arg name="lidar_update_rate"  default="40"/>
+  <xacro:arg name="lidar_range_min"    default="0.05"/>
+  <xacro:arg name="lidar_range_max"    default="25.0"/>
+  <xacro:arg name="lidar_noise_stddev" default="0.01"/>
+
+  <xacro:arg name="imu_mass"           default="0.02"/>
+
+  <xacro:property name="veh" value="${xacro.load_yaml('$(arg vehicle_yaml)')}"/>
+  <xacro:property name="act" value="${xacro.load_yaml('$(arg actuators_yaml)')}"/>
+  <xacro:property name="tf"  value="${xacro.load_yaml('$(arg sensors_tf_yaml)')['transforms']}"/>
+  <xacro:property name="gate" value="${xacro.load_yaml('$(arg cmd_gate_yaml)')['/**']['ros__parameters']}"/>
+
+  <xacro:property name="m_scale" value="$(arg mass_scale)"/>
+  <xacro:property name="m"      value="${float(veh['mass']) * m_scale}"/>        <!-- total mass [kg]   -->
+  <xacro:property name="izz_v"  value="${float(veh['yaw_inertia']) * m_scale}"/>  <xacro:property name="lf"     value="${float(veh['cg_to_front'])}"/>  <xacro:property name="lr"     value="${float(veh['cg_to_rear'])}"/>  <xacro:property name="h"      value="${float(veh['cg_height'])}"/>  <xacro:property name="veh_w"  value="${float(veh['body_width'])}"/>  <xacro:property name="veh_l"  value="${float(veh['length'])}"/>  <xacro:property name="s_max"  value="${float(gate['max_steering_left'])}"/>
+  <xacro:property name="s_min"  value="${-float(gate['max_steering_right'])}"/>
+
+  <xacro:property name="wb"   value="${lf + lr}"/>
+  <xacro:property name="r_w"  value="$(arg wheel_radius)"/>
+  <xacro:property name="w_w"  value="$(arg wheel_width)"/>
+  <xacro:property name="m_w"  value="$(arg wheel_mass)"/>
+  <xacro:property name="m_s"  value="$(arg steer_mass)"/>
+  <xacro:property name="m_l"  value="$(arg lidar_mass)"/>
+  <xacro:property name="m_imu" value="$(arg imu_mass)"/>
+  <xacro:property name="bh"   value="$(arg body_height)"/>
+  <xacro:property name="lidar_tf" value="${tf['gl5_laser']}"/>
+  <xacro:property name="lx"   value="${float(lidar_tf['x'])}"/>
+  <xacro:property name="ly"   value="${float(lidar_tf['y'])}"/>
+  <xacro:property name="lz"   value="${float(lidar_tf['z'])}"/>
+  <xacro:property name="l_rpy" value="${float(lidar_tf.get('roll', 0.0))} ${float(lidar_tf.get('pitch', 0.0))} ${float(lidar_tf.get('yaw', 0.0))}"/>
+  <xacro:property name="imu_tf" value="${tf['imu_link']}"/>
+  <xacro:property name="ix" value="${float(imu_tf['x'])}"/>
+  <xacro:property name="iy" value="${float(imu_tf['y'])}"/>
+  <xacro:property name="iz" value="${float(imu_tf['z'])}"/>
+  <xacro:property name="i_rpy" value="${float(imu_tf.get('roll', 0.0))} ${float(imu_tf.get('pitch', 0.0))} ${float(imu_tf.get('yaw', 0.0))}"/>
+  <xacro:property name="track_arg" value="$(arg track_width)"/>
+  <xacro:property name="track_f" value="${float(veh['track_front']) if track_arg &lt;= 0.0 else track_arg}"/>
+  <xacro:property name="track_r" value="${float(veh['track_rear']) if track_arg &lt;= 0.0 else track_arg}"/>
+  <xacro:property name="t2f"   value="${track_f / 2.0}"/>
+  <xacro:property name="t2r"   value="${track_r / 2.0}"/>
+
+  <xacro:cylinder_y_inertia m="${m_w}" r="${r_w}" l="${w_w}" prefix="wheel"/>
+  <xacro:sphere_inertia     m="${m_s}" r="0.02"              prefix="steer"/>
+  <xacro:sphere_inertia     m="${m_l}" r="0.03"              prefix="lidar"/>
+  <xacro:sphere_inertia     m="${m_imu}" r="0.015"             prefix="imu"/>
+
+  <xacro:property name="m_aux"  value="${4*m_w + 2*m_s + m_l + m_imu}"/>
+  <xacro:property name="mx_aux" value="${2*m_w*0.0 + 2*m_w*wb + 2*m_s*wb + m_l*lx + m_imu*ix}"/>
+  <xacro:property name="mz_aux" value="${(4*m_w + 2*m_s)*r_w + m_l*lz + m_imu*iz}"/>
+
+  <xacro:property name="m_b" value="${m - m_aux}"/>
+  <xacro:property name="x_b" value="${(m*lr - mx_aux) / m_b}"/>
+  <xacro:property name="z_b" value="${(m*h  - mz_aux) / m_b}"/>
+
+  <xacro:property name="dxr" value="${0.0 - lr}"/>  <xacro:property name="dxf" value="${wb  - lr}"/>  <xacro:property name="dzw" value="${r_w - h}"/>  <xacro:property name="dxl" value="${lx  - lr}"/>  <xacro:property name="dyl" value="${ly}"/>
+  <xacro:property name="dzl" value="${lz  - h}"/>
+  <xacro:property name="dxi" value="${ix - lr}"/>  <xacro:property name="dzi" value="${iz - h}"/>
+  <xacro:property name="dxb" value="${x_b - lr}"/>  <xacro:property name="dzb" value="${z_b - h}"/>
+
+  <xacro:property name="aux_ixx" value="${4*wheel_ixx + 2*steer_ixx + lidar_ixx + imu_ixx
+      + 2*m_w*(t2r*t2r + dzw*dzw) + 2*m_w*(t2f*t2f + dzw*dzw)
+      + 2*m_s*(t2f*t2f + dzw*dzw) + m_l*(dyl*dyl + dzl*dzl) + m_imu*(dzi*dzi)}"/>
+  <xacro:property name="aux_iyy" value="${4*wheel_iyy + 2*steer_iyy + lidar_iyy + imu_iyy
+      + 2*m_w*(dxr*dxr + dzw*dzw) + 2*m_w*(dxf*dxf + dzw*dzw)
+      + 2*m_s*(dxf*dxf + dzw*dzw) + m_l*(dxl*dxl + dzl*dzl) + m_imu*(dxi*dxi + dzi*dzi)}"/>
+  <xacro:property name="aux_izz" value="${4*wheel_izz + 2*steer_izz + lidar_izz + imu_izz
+      + 2*m_w*(dxr*dxr + t2r*t2r) + 2*m_w*(dxf*dxf + t2f*t2f)
+      + 2*m_s*(dxf*dxf + t2f*t2f) + m_l*(dxl*dxl + dyl*dyl) + m_imu*(dxi*dxi)}"/>
+
+  <xacro:property name="box_h"   value="${max(2.0 * h, bh)}"/>
+  <xacro:property name="izz_box" value="${m * (veh_l*veh_l + veh_w*veh_w) / 12.0}"/>
+  <xacro:property name="k_i"     value="${izz_v / izz_box}"/>
+  <xacro:property name="ixx_v"   value="${k_i * m * (veh_w*veh_w + box_h*box_h) / 12.0}"/>
+  <xacro:property name="iyy_v"   value="${k_i * m * (veh_l*veh_l + box_h*box_h) / 12.0}"/>
+
+  <!-- What is left for the body. These MUST stay positive; if a future
+       vehicle.yaml makes one negative the auxiliary masses above are too big. -->
+  <xacro:property name="ixx_b" value="${ixx_v - aux_ixx - m_b*(dzb*dzb)}"/>
+  <xacro:property name="iyy_b" value="${iyy_v - aux_iyy - m_b*(dxb*dxb + dzb*dzb)}"/>
+  <xacro:property name="izz_b" value="${izz_v - aux_izz - m_b*(dxb*dxb)}"/>
+
+  <!-- Zero-friction surface. See the header for why mu AND torsional are 0. -->
+  <xacro:macro name="no_friction_surface">
+    <surface>
+      <friction>
+        <ode><mu>0.0</mu><mu2>0.0</mu2></ode>
+        <torsional><coefficient>0.0</coefficient></torsional>
+      </friction>
+      <contact><ode><kp>1e6</kp><kd>100.0</kd></ode></contact>
+    </surface>
+  </xacro:macro>
+
+  <xacro:macro name="wheel_link" params="name x y">
+    <link name="${name}">
+      <pose>${x} ${y} ${r_w} 0 0 0</pose>
+      <xacro:inertial_block m="${m_w}" x="0" y="0" z="0"
+                            ixx="${wheel_ixx}" iyy="${wheel_iyy}" izz="${wheel_izz}"/>
+      <collision name="${name}_collision">
+        <pose>0 0 0 1.5707963267948966 0 0</pose>
+        <geometry><cylinder><radius>${r_w}</radius><length>${w_w}</length></cylinder></geometry>
+        <xacro:no_friction_surface/>
+      </collision>
+      <visual name="${name}_visual">
+        <pose>0 0 0 1.5707963267948966 0 0</pose>
+        <geometry><cylinder><radius>${r_w}</radius><length>${w_w}</length></cylinder></geometry>
+        <material>
+          <ambient>0.05 0.05 0.05 1</ambient>
+          <diffuse>0.12 0.12 0.12 1</diffuse>
+        </material>
+      </visual>
+    </link>
+  </xacro:macro>
+
+  <xacro:macro name="steer_link" params="name x y">
+    <link name="${name}">
+      <pose>${x} ${y} ${r_w} 0 0 0</pose>
+      <xacro:inertial_block m="${m_s}" x="0" y="0" z="0"
+                            ixx="${steer_ixx}" iyy="${steer_iyy}" izz="${steer_izz}"/>
+    </link>
+  </xacro:macro>
+
+  <xacro:macro name="spin_joint" params="name parent child">
+    <joint name="${name}" type="revolute">
+      <parent>${parent}</parent>
+      <child>${child}</child>
+      <axis>
+        <xyz>0 1 0</xyz>
+        <limit><lower>-1e16</lower><upper>1e16</upper></limit>
+        <dynamics><damping>0.0</damping><friction>0.0</friction></dynamics>
+      </axis>
+    </joint>
+  </xacro:macro>
+
+  <model name="$(arg model_name)">
+    <self_collide>false</self_collide>
+    <xacro:if value="${is_static}"><static>true</static></xacro:if>
+
+    <!-- ::::::::::::::: body: the only link that carries the vehicle's mass -->
+    <link name="base_link">
+      <pose>0 0 0 0 0 0</pose>
+      <xacro:inertial_block m="${m_b}" x="${x_b}" y="0" z="${z_b}"
+                            ixx="${ixx_b}" iyy="${iyy_b}" izz="${izz_b}"/>
+
+      <visual name="body_visual">
+        <pose>${wb/2.0} 0 ${r_w + bh/2.0} 0 0 0</pose>
+        <geometry><box><size>${veh_l} ${veh_w} ${bh}</size></box></geometry>
+        <material>
+          <ambient>0.10 0.26 0.24 1</ambient>
+          <diffuse>0.16 0.42 0.39 1</diffuse>
+          <specular>0.10 0.10 0.10 1</specular>
+        </material>
+      </visual>
+
+      <collision name="body_collision">
+        <pose>${wb/2.0} 0 ${r_w + bh/2.0} 0 0 0</pose>
+        <geometry><box><size>${veh_l} ${veh_w} ${bh}</size></box></geometry>
+        <xacro:no_friction_surface/>
+      </collision>
+    </link>
+
+    <link name="gl5_laser">
+      <pose>${lx} ${ly} ${lz} ${l_rpy}</pose>
+      <xacro:inertial_block m="${m_l}" x="0" y="0" z="0"
+                            ixx="${lidar_ixx}" iyy="${lidar_iyy}" izz="${lidar_izz}"/>
+      <visual name="laser_visual">
+        <geometry><cylinder><radius>0.026</radius><length>0.05</length></cylinder></geometry>
+        <material>
+          <ambient>0.35 0.28 0.05 1</ambient>
+          <diffuse>0.65 0.52 0.10 1</diffuse>
+        </material>
+      </visual>
+      <xacro:if value="${with_sensors}">
+      <sensor name="lidar" type="gpu_lidar">
+        <topic>$(arg lidar_topic)</topic>
+        <gz_frame_id>gl5_laser</gz_frame_id>
+        <update_rate>$(arg lidar_update_rate)</update_rate>
+        <always_on>true</always_on>
+        <visualize>false</visualize>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>$(arg lidar_samples)</samples>
+              <resolution>1</resolution>
+              <min_angle>${-float('$(arg lidar_fov)') / 2.0}</min_angle>
+              <max_angle>${float('$(arg lidar_fov)') / 2.0}</max_angle>
+            </horizontal>
+          </scan>
+          <range>
+            <min>$(arg lidar_range_min)</min>
+            <max>$(arg lidar_range_max)</max>
+            <resolution>0.01</resolution>
+          </range>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>$(arg lidar_noise_stddev)</stddev>
+          </noise>
+        </lidar>
+      </sensor>
+      </xacro:if>
+    </link>
+    <joint name="gl5_laser_joint" type="fixed">
+      <parent>base_link</parent>
+      <child>gl5_laser</child>
+    </joint>
+
+    <link name="imu_link">
+      <pose>${ix} ${iy} ${iz} ${i_rpy}</pose>
+      <xacro:inertial_block m="${m_imu}" x="0" y="0" z="0"
+                            ixx="${imu_ixx}" iyy="${imu_iyy}" izz="${imu_izz}"/>
+    </link>
+    <joint name="imu_joint" type="fixed">
+      <parent>base_link</parent>
+      <child>imu_link</child>
+    </joint>
+
+    <xacro:property name="tyre_plugin" value="$(arg tyre_plugin)"/>
+    <xacro:if value="${tyre_plugin}">
+      <plugin filename="unicorn_vehicle_dynamics_system" name="unicorn_gz::VehicleDynamicsSystem">
+        <vehicle>$(arg vehicle)</vehicle>
+        <surface>$(arg surface)</surface>
+        <wheel_radius>${r_w}</wheel_radius>
+        <mu_scale>$(arg mu_scale)</mu_scale>
+        <mass_scale>$(arg mass_scale)</mass_scale>
+        <cornering_scale_front>$(arg cornering_scale_front)</cornering_scale_front>
+        <cornering_scale_rear>$(arg cornering_scale_rear)</cornering_scale_rear>
+        <steer_delay>$(arg steer_delay)</steer_delay>
+        <grip_scale>$(arg grip_scale)</grip_scale>
+        <command_delay>$(arg command_delay)</command_delay>
+        <actuator_lag_scale>$(arg actuator_lag_scale)</actuator_lag_scale>
+        <motor_topic>$(arg motor_topic)</motor_topic>
+        <servo_topic>$(arg servo_topic)</servo_topic>
+        <truth_odom_topic>$(arg truth_odom_topic)</truth_odom_topic>
+        <gt_topic>$(arg gt_topic)</gt_topic>
+        <imu_rate>$(arg imu_rate)</imu_rate>
+        <imu_delay>$(arg imu_delay)</imu_delay>
+        <imu_accel_noise>$(arg imu_accel_noise)</imu_accel_noise>
+        <imu_gyro_noise>$(arg imu_gyro_noise)</imu_gyro_noise>
+        <imu_accel_walk>$(arg imu_accel_walk)</imu_accel_walk>
+        <imu_gyro_walk>$(arg imu_gyro_walk)</imu_gyro_walk>
+        <imu_accel_bias_x>$(arg imu_accel_bias_x)</imu_accel_bias_x>
+        <imu_accel_bias_y>$(arg imu_accel_bias_y)</imu_accel_bias_y>
+        <imu_accel_bias_z>$(arg imu_accel_bias_z)</imu_accel_bias_z>
+        <imu_gyro_bias_x>$(arg imu_gyro_bias_x)</imu_gyro_bias_x>
+        <imu_gyro_bias_y>$(arg imu_gyro_bias_y)</imu_gyro_bias_y>
+        <imu_gyro_bias_z>$(arg imu_gyro_bias_z)</imu_gyro_bias_z>
+        <vesc_core_rate>$(arg vesc_core_rate)</vesc_core_rate>
+        <vesc_core_delay>$(arg vesc_core_delay)</vesc_core_delay>
+        <erpm_noise>$(arg erpm_noise)</erpm_noise>
+        <sensor_seed>$(arg sensor_seed)</sensor_seed>
+      </plugin>
+    </xacro:if>
+
+    <xacro:wheel_link name="wheel_rl" x="0" y="${ t2r}"/>
+    <xacro:wheel_link name="wheel_rr" x="0" y="${-t2r}"/>
+    <xacro:spin_joint name="wheel_rl_joint" parent="base_link" child="wheel_rl"/>
+    <xacro:spin_joint name="wheel_rr_joint" parent="base_link" child="wheel_rr"/>
+
+    <xacro:steer_link name="steer_fl" x="${wb}" y="${ t2f}"/>
+    <xacro:steer_link name="steer_fr" x="${wb}" y="${-t2f}"/>
+    <xacro:wheel_link name="wheel_fl" x="${wb}" y="${ t2f}"/>
+    <xacro:wheel_link name="wheel_fr" x="${wb}" y="${-t2f}"/>
+
+    <joint name="steer_fl_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>steer_fl</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit><lower>${s_min}</lower><upper>${s_max}</upper>
+               <effort>20.0</effort><velocity>10.0</velocity></limit>
+        <dynamics><damping>0.01</damping><friction>0.0</friction></dynamics>
+      </axis>
+    </joint>
+    <joint name="steer_fr_joint" type="revolute">
+      <parent>base_link</parent>
+      <child>steer_fr</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit><lower>${s_min}</lower><upper>${s_max}</upper>
+               <effort>20.0</effort><velocity>10.0</velocity></limit>
+        <dynamics><damping>0.01</damping><friction>0.0</friction></dynamics>
+      </axis>
+    </joint>
+
+    <xacro:spin_joint name="wheel_fl_joint" parent="steer_fl" child="wheel_fl"/>
+    <xacro:spin_joint name="wheel_fr_joint" parent="steer_fr" child="wheel_fr"/>
+
+  </model>
+</sdf>

@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:macro name="cylinder_y_inertia" params="m r l prefix">
+    <xacro:property name="${prefix}_ixx" value="${m * (3.0*r*r + l*l) / 12.0}" scope="parent"/>
+    <xacro:property name="${prefix}_iyy" value="${m * r * r / 2.0}"            scope="parent"/>
+    <xacro:property name="${prefix}_izz" value="${m * (3.0*r*r + l*l) / 12.0}" scope="parent"/>
+  </xacro:macro>
+
+  <!-- Solid sphere: I = 2/5 m r^2 on every axis. Used for the small lumps
+       (steering knuckle, lidar housing) whose shape does not matter.          -->
+  <xacro:macro name="sphere_inertia" params="m r prefix">
+    <xacro:property name="${prefix}_ixx" value="${0.4 * m * r * r}" scope="parent"/>
+    <xacro:property name="${prefix}_iyy" value="${0.4 * m * r * r}" scope="parent"/>
+    <xacro:property name="${prefix}_izz" value="${0.4 * m * r * r}" scope="parent"/>
+  </xacro:macro>
+
+  <xacro:macro name="inertial_block" params="m x y z ixx iyy izz">
+    <inertial>
+      <pose>${x} ${y} ${z} 0 0 0</pose>
+      <mass>${m}</mass>
+      <inertia>
+        <ixx>${ixx}</ixx><ixy>0</ixy><ixz>0</ixz>
+        <iyy>${iyy}</iyy><iyz>0</iyz>
+        <izz>${izz}</izz>
+      </inertia>
+    </inertial>
+  </xacro:macro>
+
+</robot>
