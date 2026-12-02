@@ -21,20 +21,30 @@ profiles:
     # (submap length: slider in the RViz System panel, est.two_sub_T). Publishes /locest/odometry + TF map -> base_link.
     # Start: keep the car still ~1 s, then RViz "2D Pose Estimate". Curves shown in RViz on /locest/curves.
     cmd: "ros2 launch locest_ros locest.launch.py map:={map} source:=curve child_frame:=base_link"
-    detect: ["source:=curve"]
+    detect: ["source:=curve"]          # the simple profile has estimator:=simple and no source:=curve
+    group: [locest, slam]
+    requires: [low_level]
+    args:
+      - {name: map, type: map, required: true, need: "locest/curves.npz"}
+  locest_simple:
+    label: "Localization (locest 2D, curve map, simple filter)"
+    # the plain filter that ran well on the unchanged track: every scan matched to the curves, IMU yaw rate + wheel
+    # speed prediction (no lidar odometry / submap, no motor-current correction). Same node and topics as locest_curve.
+    cmd: "ros2 launch locest_ros locest.launch.py map:={map} estimator:=simple child_frame:=base_link"
+    detect: ["estimator:=simple"]
     group: [locest, slam]
     requires: [low_level]
     args:
       - {name: map, type: map, required: true, need: "locest/curves.npz"}
   ff_locest:
     label: "Controller (ff, raceline) on locest"
-    # same controller, pose from /locest/odometry (locest_curve must run).
+    # same controller, pose from /locest/odometry (locest_curve or locest_simple must run).
     # Start locest first: car still ~1 s, then RViz "2D Pose Estimate". Live: ros2 param set /ff_controller ...
     cmd: "ros2 launch unicorn_control ff_locest.launch.py map:={map} speed_scale:={speed_scale}"
     detect: [ff_locest.launch.py]
     group: ff
     requires: [low_level]
-    requires_any: [locest_curve]
+    requires_any: [locest_curve, locest_simple]
     args:
       - {name: map, type: map, required: true, need: "raceline/raceline.csv"}
       - {name: speed_scale, type: float, default: "0.3", min: 0.0, max: 1.0}   # x raceline speed (live: ros2 param set /ff_controller speed_scale)

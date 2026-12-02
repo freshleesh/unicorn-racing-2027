@@ -945,7 +945,7 @@ void SystemPanel::save(rviz_common::Config config) const
 void SystemPanel::load(const rviz_common::Config & config)
 {
   rviz_common::Panel::load(config);
-  for (const char * p : {"locest_curve", "ff_locest", "record/dir"}) {
+  for (const char * p : {"locest_curve", "locest_simple", "ff_locest", "record/dir"}) {
     QString m;
     if (config.mapGetString(QString("map_") + p, &m)) {last_map_[p] = m;}
   }
