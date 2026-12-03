@@ -1,207 +1,429 @@
-# 2D Pose Estimate (/initialpose) relocates the simulated car (scripts/relocate.py).
+# Open with: rviz2 -d <this file> in a shell that sourced unicorn.local.sh and src/sim-gazebo/sim_env.sh (domain 67).
+# 2D Pose Estimate relocates the car, Publish Point adds or removes a simulated cylinder obstacle.
+Panels:
+- Class: rviz_common/Displays
+  Help Height: 78
+  Name: Displays
+  Property Tree Widget:
+    Expanded:
+    - /Global Options1
+    - /Status1
+    Splitter Ratio: 0.5
+  Tree Height: 600
+- Class: rviz_common/Selection
+  Name: Selection
+- Class: rviz_common/Tool Properties
+  Expanded:
+  - /2D Pose Estimate1
+  - /Publish Point1
+  Name: Tool Properties
+  Splitter Ratio: 0.5886790156364441
+- Class: rviz_common/Views
+  Expanded:
+  - /Current View1
+  Name: Views
+  Splitter Ratio: 0.5
+- Class: rviz_common/Time
+  Experimental: false
+  Name: Time
+  SyncMode: 0
+  SyncSource: Scan /scan
 Visualization Manager:
   Class: ''
-  Global Options:
-    Background Color: 30; 30; 36
-    Fixed Frame: map
-    Frame Rate: 30
   Displays:
-  - Class: rviz_default_plugins/Map
-    Name: Map
-    Enabled: true
-    Alpha: 0.7
+  - Alpha: 0.5
+    Cell Size: 1
+    Class: rviz_default_plugins/Grid
+    Color: 160; 160; 164
+    Enabled: false
+    Line Style:
+      Line Width: 0.03
+      Value: Lines
+    Name: Grid
+    Normal Cell Count: 0
+    Offset:
+      X: 0
+      Y: 0
+      Z: 0
+    Plane: XY
+    Plane Cell Count: 10
+    Reference Frame: <Fixed Frame>
+    Value: false
+  - Alpha: 0.7
+    Binary representation: false
+    Binary threshold: 100
+    Class: rviz_default_plugins/Map
     Color Scheme: map
+    Draw Behind: true
+    Enabled: true
+    Name: Map /map
     Topic:
-      Value: /map
-      Reliability Policy: Reliable
+      Depth: 1
       Durability Policy: Transient Local
       History Policy: Keep Last
-      Depth: 1
-  - Class: rviz_default_plugins/LaserScan
-    Name: Scan /scan
-    Enabled: true
-    Topic:
-      Value: /scan
-      Reliability Policy: Best Effort
+      Reliability Policy: Reliable
+      Value: /map
+      Filter size: 10
+    Update Topic:
+      Depth: 5
       Durability Policy: Volatile
       History Policy: Keep Last
-      Depth: 5
-    Style: Points
-    Size (Pixels): 3
-    Color Transformer: FlatColor
-    Color: 255; 255; 0
-    Decay Time: 0
-    Use Fixed Frame: true
-  - Class: rviz_default_plugins/Path
-    Name: Raceline
-    Enabled: true
-    Topic:
-      Value: /sim/raceline
       Reliability Policy: Reliable
-      Durability Policy: Transient Local
-      History Policy: Keep Last
-      Depth: 5
-    Color: 120; 120; 140
-    Alpha: 1
+      Value: /map_updates
+    Use Timestamp: false
+    Value: true
+  - Alpha: 1
+    Buffer Length: 1
+    Class: rviz_default_plugins/Path
+    Color: 120; 120; 160
+    Enabled: true
+    Head Diameter: 0.3
+    Head Length: 0.2
+    Length: 0.3
     Line Style: Lines
     Line Width: 0.02
+    Name: Raceline /sim/raceline
     Offset:
       X: 0
       Y: 0
       Z: 0
+    Pose Color: 255; 85; 255
     Pose Style: None
-  - Class: rviz_default_plugins/Odometry
-    Name: Truth /sim/odom_truth
-    Enabled: true
+    Radius: 0.03
+    Shaft Diameter: 0.1
+    Shaft Length: 0.1
     Topic:
-      Value: /sim/odom_truth
-      Reliability Policy: Best Effort
+      Depth: 5
       Durability Policy: Volatile
       History Policy: Keep Last
-      Depth: 5
-    Keep: 1
-    Position Tolerance: 0.1
-    Angle Tolerance: 0.1
-    Shape:
-      Value: Arrow
-      Color: 255; 60; 60
-      Alpha: 1
-      Shaft Length: 0.3
-      Shaft Radius: 0.02
-      Head Length: 0.1
-      Head Radius: 0.05
-    Covariance:
-      Value: false
-  - Class: rviz_default_plugins/Odometry
-    Name: Estimate /state_estimator/odom
-    Enabled: true
-    Topic:
-      Value: /state_estimator/odom
-      Reliability Policy: Best Effort
-      Durability Policy: Volatile
-      History Policy: Keep Last
-      Depth: 5
-    Keep: 1
-    Position Tolerance: 0.1
-    Angle Tolerance: 0.1
-    Shape:
-      Value: Arrow
-      Color: 60; 220; 90
-      Alpha: 1
-      Shaft Length: 0.3
-      Shaft Radius: 0.02
-      Head Length: 0.1
-      Head Radius: 0.05
-    Covariance:
-      Value: false
-  - Class: rviz_default_plugins/Odometry
-    Name: Localization /locest/odometry
-    Enabled: false
-    Topic:
-      Value: /locest/odometry
-      Reliability Policy: Best Effort
-      Durability Policy: Volatile
-      History Policy: Keep Last
-      Depth: 5
-    Keep: 1
-    Position Tolerance: 0.1
-    Angle Tolerance: 0.1
-    Shape:
-      Value: Arrow
-      Color: 60; 160; 255
-      Alpha: 1
-      Shaft Length: 0.3
-      Shaft Radius: 0.02
-      Head Length: 0.1
-      Head Radius: 0.05
-    Covariance:
-      Value: false
-  - Class: rviz_default_plugins/Polygon
-    Name: Footprint (truth)
-    Enabled: true
-    Topic:
-      Value: /sim/footprint_truth
       Reliability Policy: Reliable
+      Value: /sim/raceline
+      Filter size: 10
+    Value: true
+  - Alpha: 1
+    Autocompute Intensity Bounds: true
+    Autocompute Value Bounds:
+      Max Value: 10
+      Min Value: -10
+      Value: true
+    Axis: Z
+    Channel Name: intensity
+    Class: rviz_default_plugins/LaserScan
+    Color: 255; 220; 0
+    Color Transformer: FlatColor
+    Decay Time: 0
+    Enabled: true
+    Invert Rainbow: false
+    Max Color: 255; 255; 255
+    Max Intensity: 0
+    Min Color: 0; 0; 0
+    Min Intensity: 0
+    Name: Scan /scan
+    Position Transformer: XYZ
+    Selectable: true
+    Size (Pixels): 3
+    Size (m): 0.04
+    Style: Flat Squares
+    Topic:
+      Depth: 5
       Durability Policy: Volatile
       History Policy: Keep Last
-      Depth: 5
+      Reliability Policy: Best Effort
+      Value: /scan
+      Filter size: 10
+    Use Fixed Frame: true
+    Use rainbow: true
+    Value: true
+  - Alpha: 1
+    Class: rviz_default_plugins/Polygon
     Color: 255; 60; 60
-    Alpha: 1
-  - Class: rviz_default_plugins/Polygon
-    Name: Footprint (localization)
     Enabled: true
+    Name: Footprint truth /sim/footprint_truth
     Topic:
-      Value: /sim/footprint_estimate
-      Reliability Policy: Reliable
+      Depth: 5
       Durability Policy: Volatile
       History Policy: Keep Last
-      Depth: 5
+      Reliability Policy: Reliable
+      Value: /sim/footprint_truth
+      Filter size: 10
+    Value: true
+  - Alpha: 1
+    Class: rviz_default_plugins/Polygon
     Color: 60; 160; 255
-    Alpha: 1
+    Enabled: true
+    Name: Footprint estimate /sim/footprint_estimate
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /sim/footprint_estimate
+      Filter size: 10
+    Value: true
+  - Angle Tolerance: 0.1
+    Class: rviz_default_plugins/Odometry
+    Covariance:
+      Orientation:
+        Alpha: 0.5
+        Color: 255; 255; 127
+        Color Style: Unique
+        Frame: Local
+        Offset: 1
+        Scale: 1
+        Value: true
+      Position:
+        Alpha: 0.3
+        Color: 204; 51; 204
+        Scale: 1
+        Value: true
+      Value: false
+    Enabled: false
+    Keep: 1
+    Name: Odometry truth /sim/odom_truth
+    Position Tolerance: 0.1
+    Shape:
+      Alpha: 1
+      Axes Length: 1
+      Axes Radius: 0.1
+      Color: 255; 60; 60
+      Head Length: 0.1
+      Head Radius: 0.05
+      Shaft Length: 0.3
+      Shaft Radius: 0.02
+      Value: Arrow
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Best Effort
+      Value: /sim/odom_truth
+      Filter size: 10
+    Value: false
+  - Angle Tolerance: 0.1
+    Class: rviz_default_plugins/Odometry
+    Covariance:
+      Orientation:
+        Alpha: 0.5
+        Color: 255; 255; 127
+        Color Style: Unique
+        Frame: Local
+        Offset: 1
+        Scale: 1
+        Value: true
+      Position:
+        Alpha: 0.3
+        Color: 204; 51; 204
+        Scale: 1
+        Value: true
+      Value: false
+    Enabled: false
+    Keep: 1
+    Name: Odometry estimate /state_estimator/odom
+    Position Tolerance: 0.1
+    Shape:
+      Alpha: 1
+      Axes Length: 1
+      Axes Radius: 0.1
+      Color: 60; 220; 90
+      Head Length: 0.1
+      Head Radius: 0.05
+      Shaft Length: 0.3
+      Shaft Radius: 0.02
+      Value: Arrow
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Best Effort
+      Value: /state_estimator/odom
+      Filter size: 10
+    Value: false
+  - Angle Tolerance: 0.1
+    Class: rviz_default_plugins/Odometry
+    Covariance:
+      Orientation:
+        Alpha: 0.5
+        Color: 255; 255; 127
+        Color Style: Unique
+        Frame: Local
+        Offset: 1
+        Scale: 1
+        Value: true
+      Position:
+        Alpha: 0.3
+        Color: 204; 51; 204
+        Scale: 1
+        Value: true
+      Value: false
+    Enabled: false
+    Keep: 1
+    Name: Odometry locest /locest/odometry
+    Position Tolerance: 0.1
+    Shape:
+      Alpha: 1
+      Axes Length: 1
+      Axes Radius: 0.1
+      Color: 60; 160; 255
+      Head Length: 0.1
+      Head Radius: 0.05
+      Shaft Length: 0.3
+      Shaft Radius: 0.02
+      Value: Arrow
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Best Effort
+      Value: /locest/odometry
+      Filter size: 10
+    Value: false
   - Class: rviz_default_plugins/MarkerArray
-    Name: Obstacles /obstacles/markers
     Enabled: true
+    Name: Sim obstacles /sim/obstacles/markers
+    Namespaces: {}
     Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /sim/obstacles/markers
+    Value: true
+  - Class: rviz_default_plugins/MarkerArray
+    Enabled: true
+    Name: Detected obstacles /obstacles/markers
+    Namespaces: {}
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
       Value: /obstacles/markers
-      Reliability Policy: Reliable
-      Durability Policy: Volatile
-      History Policy: Keep Last
-      Depth: 5
-  - Class: rviz_default_plugins/Path
-    Name: MPPI optimal path
-    Enabled: true
-    Topic:
-      Value: /mppi/optimal_path
-      Reliability Policy: Reliable
-      Durability Policy: Volatile
-      History Policy: Keep Last
-      Depth: 5
+    Value: true
+  - Alpha: 1
+    Buffer Length: 1
+    Class: rviz_default_plugins/Path
     Color: 255; 0; 255
-    Alpha: 1
+    Enabled: true
+    Head Diameter: 0.3
+    Head Length: 0.2
+    Length: 0.3
     Line Style: Lines
     Line Width: 0.04
+    Name: MPPI optimal path /mppi/optimal_path
     Offset:
       X: 0
       Y: 0
       Z: 0
+    Pose Color: 255; 85; 255
     Pose Style: None
-  - Class: rviz_default_plugins/MarkerArray
-    Name: MPPI markers
-    Enabled: true
+    Radius: 0.03
+    Shaft Diameter: 0.1
+    Shaft Length: 0.1
     Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /mppi/optimal_path
+      Filter size: 10
+    Value: true
+  - Class: rviz_default_plugins/MarkerArray
+    Enabled: true
+    Name: MPPI markers /mppi/markers
+    Namespaces: {}
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
       Value: /mppi/markers
-      Reliability Policy: Reliable
-      Durability Policy: Volatile
-      History Policy: Keep Last
-      Depth: 5
+    Value: true
   - Class: rviz_default_plugins/MarkerArray
-    Name: MPPI candidates
     Enabled: true
+    Name: MPPI candidates /mppi/candidates
+    Namespaces: {}
     Topic:
-      Value: /mppi/candidates
-      Reliability Policy: Reliable
+      Depth: 5
       Durability Policy: Volatile
       History Policy: Keep Last
-      Depth: 5
+      Reliability Policy: Reliable
+      Value: /mppi/candidates
+    Value: true
   - Class: rviz_default_plugins/TF
-    Name: TF
-    Enabled: true
-    Show Names: false
-    Show Axes: true
+    Enabled: false
+    Frame Timeout: 15
+    Frames:
+      All Enabled: true
     Marker Scale: 0.3
+    Name: TF
+    Show Arrows: true
+    Show Axes: true
+    Show Names: false
+    Tree: {}
+    Update Interval: 0
+    Value: false
+  Enabled: true
+  Global Options:
+    Background Color: 48; 48; 48
+    Fixed Frame: map
+    Frame Rate: 30
+  Name: root
   Tools:
+  - Class: rviz_default_plugins/Interact
+    Hide Inactive Objects: true
   - Class: rviz_default_plugins/MoveCamera
+  - Class: rviz_default_plugins/Select
+  - Class: rviz_default_plugins/FocusCamera
+  - Class: rviz_default_plugins/Measure
+    Line color: 128; 128; 0
   - Class: rviz_default_plugins/SetInitialPose
+    Covariance x: 0.25
+    Covariance y: 0.25
+    Covariance yaw: 0.0685
     Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
       Value: /initialpose
+  - Class: rviz_default_plugins/PublishPoint
+    Single click: true
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /clicked_point
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Value: true
   Views:
     Current:
       Class: rviz_default_plugins/TopDownOrtho
+      Invert Z Axis: false
       Name: Current View
-      Target Frame: <Fixed Frame>
+      Near Clip Distance: 0.01
       Scale: 60
-      X: 0
-      Y: 0
+      Target Frame: <Fixed Frame>
+      Value: TopDownOrtho (rviz_default_plugins)
+      X: -0.77
+      Y: 5.6
+    Saved: null
 Window Geometry:
-  Width: 1400
-  Height: 900
+  Displays:
+    collapsed: false
+  Height: 1011
+  Hide Left Dock: false
+  Hide Right Dock: false
+  Selection:
+    collapsed: false
+  Time:
+    collapsed: false
+  Tool Properties:
+    collapsed: false
+  Views:
+    collapsed: false
+  Width: 1500
+  X: 66
+  Y: 32
