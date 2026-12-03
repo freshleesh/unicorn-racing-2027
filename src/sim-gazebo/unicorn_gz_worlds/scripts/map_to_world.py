@@ -151,43 +151,8 @@ def generate(map_yaml_path, base_world_path, wall_height, downsample, mesh_path)
     return base, len(visual_boxes), len(collision_boxes), n_cells, occ.shape
 
 
-def obstacle_models(obstacle_yaml, map_dir):
-    """Static box models from {obstacles: [{x,y,yaw | s,d, size:[l,w,h]}]}; s,d are relative to maps/<map>/raceline/raceline.csv."""
-    with open(obstacle_yaml) as f:
-        entries = yaml.safe_load(f)['obstacles']
-    line = None
-    models = []
-    for i, entry in enumerate(entries):
-        length, width, height = map(float, entry['size'])
-        if 's' in entry:
-            if line is None:
-                line = np.genfromtxt(os.path.join(map_dir, '..', 'raceline', 'raceline.csv'),
-                                     delimiter=',', names=True)
-            k = int(np.argmin(np.abs(line['s_m'] - float(entry['s']))))
-            yaw, d = float(line['psi_rad'][k]), float(entry.get('d', 0.0))
-            x, y = line['x_m'][k] - d * np.sin(yaw), line['y_m'][k] + d * np.cos(yaw)
-        else:
-            x, y, yaw = float(entry['x']), float(entry['y']), float(entry.get('yaw', 0.0))
-        model = ET.Element('model', name=f'obstacle_{i}')
-        ET.SubElement(model, 'static').text = 'true'
-        ET.SubElement(model, 'pose').text = f'{x:.4f} {y:.4f} {height / 2:.4f} 0 0 {yaw:.5f}'
-        link = ET.SubElement(model, 'link', name='box')
-        for tag in ('collision', 'visual'):
-            element = ET.SubElement(link, tag, name=tag)
-            box = ET.SubElement(ET.SubElement(element, 'geometry'), 'box')
-            ET.SubElement(box, 'size').text = f'{length} {width} {height}'
-        material = ET.SubElement(element, 'material')
-        ET.SubElement(material, 'ambient').text = '0.85 0.55 0.05 1'
-        ET.SubElement(material, 'diffuse').text = '0.95 0.65 0.10 1'
-        models.append(model)
-    return models
-
-
-def cache_path(map_yaml_path, base_world_path, wall_height, downsample=1, obstacles=''):
+def cache_path(map_yaml_path, base_world_path, wall_height, downsample=1):
     key = f'{os.path.abspath(map_yaml_path)}|{os.path.abspath(base_world_path)}|{wall_height}|ds{downsample}|mesh1'
-    if obstacles:
-        with open(obstacles) as f:
-            key += '|obs:' + f.read()
     h = hashlib.sha1(key.encode()).hexdigest()[:16]
     map_name = os.path.splitext(os.path.basename(map_yaml_path))[0]
     cache_dir = os.path.expanduser('~/.cache/unicorn_gz/worlds')
@@ -204,11 +169,10 @@ def main():
                      help='wall box height, metres (not measured)')
     ap.add_argument('--downsample', type=int, default=2,
                      help='NxN max-pooling for the COLLISION boxes only (default 2: 0.025 m -> 0.05 m); the visual mesh is always full resolution')
-    ap.add_argument('--obstacles', default='', help='yaml of static box obstacles to add (see obstacles_example.yaml)')
     ap.add_argument('--force', action='store_true', help='regenerate even if a fresh cache entry exists')
     args = ap.parse_args()
 
-    out_path = cache_path(args.map_yaml, args.base_world, args.wall_height, args.downsample, args.obstacles)
+    out_path = cache_path(args.map_yaml, args.base_world, args.wall_height, args.downsample)
     newest_source = max(os.path.getmtime(args.map_yaml), os.path.getmtime(args.base_world))
     if not args.force and os.path.exists(out_path) and os.path.getmtime(out_path) > newest_source:
         sys.stdout.write(out_path)
@@ -217,12 +181,6 @@ def main():
     mesh_path = os.path.splitext(out_path)[0] + '.stl'
     tree, n_vis, n_col, n_cells, shape = generate(
         args.map_yaml, args.base_world, args.wall_height, args.downsample, mesh_path)
-    if args.obstacles:
-        extra = obstacle_models(args.obstacles, os.path.dirname(os.path.abspath(args.map_yaml)))
-        world = tree.getroot().find('world')
-        for model in extra:
-            world.append(model)
-        sys.stderr.write(f'[map_to_world] added {len(extra)} static obstacle(s) from {args.obstacles}\n')
     tree.write(out_path, xml_declaration=True, encoding='unicode')
     print(f'[map_to_world] {shape[1]}x{shape[0]} cells, {n_cells} occupied -> '
           f'visual mesh of {n_vis} boxes + {n_col} collision boxes -> {out_path}', file=sys.stderr)

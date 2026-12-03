@@ -14,11 +14,12 @@ from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rosgraph_msgs.msg import Clock
 from scipy.ndimage import distance_transform_edt
+from visualization_msgs.msg import Marker, MarkerArray
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sim_common  # noqa: E402
 from eval_geometry import (CAR_CENTRE, CAR_LENGTH, CAR_WIDTH,  # noqa: E402
-                           box_corners, car_corners, crossing_times, rect_gap, stalls)
+                           box_corners, car_corners, circle_gap, crossing_times, rect_gap, stalls)
 from unicorn_mppi_msgs.msg import GtState, MppiDiagnostics  # noqa: E402
 
 
@@ -29,19 +30,6 @@ def outline(length, width, centre_x, step=0.02):
     pts = [(x, -width / 2) for x in xs] + [(x, width / 2) for x in xs]
     pts += [(xs[0], y) for y in ys] + [(xs[-1], y) for y in ys]
     return np.array(pts)
-
-
-def load_obstacles(path, map_dir):
-    from ament_index_python.packages import get_package_prefix
-    sys.path.insert(0, os.path.join(get_package_prefix('unicorn_gz_worlds'),
-                                    'lib', 'unicorn_gz_worlds'))
-    from map_to_world import obstacle_models
-    boxes = []
-    for model in obstacle_models(path, map_dir):
-        x, y, _, _, _, yaw = map(float, model.find('pose').text.split())
-        length, width, _ = map(float, model.find('link/collision/geometry/box/size').text.split())
-        boxes.append(box_corners(x, y, yaw, length, width))
-    return boxes
 
 
 def seconds(stamp):
@@ -58,16 +46,30 @@ class Recorder(Node):
         self.grid = grid
         self.sim_time = None
         self.pose, self.estimate, self.gt, self.diag = [], [], [], []
+        self.obstacles = {}
         self.create_subscription(Odometry, pose_topic, self.on_odom, 200)
         if estimate_topic:
             self.create_subscription(Odometry, estimate_topic, self.on_estimate, 200)
         self.create_subscription(Clock, '/clock', self.on_clock, 10)
+        self.create_subscription(MarkerArray, '/sim/obstacles/markers', self.on_obstacles, 5)
         self.create_subscription(GtState, '/sim/gt_state', self.on_gt, 200)
         self.create_subscription(MppiDiagnostics, '/mppi/diagnostics', self.diag.append, 200)
 
     def clear(self):
         for buffer in (self.pose, self.estimate, self.gt, self.diag):
             buffer.clear()
+
+    def on_obstacles(self, m):
+        for k in m.markers:
+            if k.action != Marker.ADD:
+                continue
+            p = k.pose.position
+            if k.type == Marker.CYLINDER:
+                self.obstacles[(k.id, round(p.x, 3), round(p.y, 3))] = ('circle', p.x, p.y, k.scale.x / 2)
+            else:
+                yaw = yaw_of(k.pose.orientation)
+                self.obstacles[(k.id, round(p.x, 3), round(p.y, 3))] = (
+                    'box', box_corners(p.x, p.y, yaw, k.scale.x, k.scale.y))
 
     def on_gt(self, m):
         self.gt.append((m.v_x, m.v_y, m.a_y, m.beta))
@@ -144,7 +146,7 @@ def frenet_of(p, raceline):
     return out
 
 
-def summarise(rec, line, raceline, boxes):
+def summarise(rec, line, raceline):
     p = np.array(rec.pose)
     if len(p) < 10:
         return {'error': f'too little data: odom={len(p)}'}
@@ -198,14 +200,16 @@ def summarise(rec, line, raceline, boxes):
         out['wall'] = {'min_clearance_m': float(cl.min()), 'contact_events': events(hit),
                        'contact_samples': int(hit.sum()), 'touch_events': events(touch),
                        'touch_samples': int(touch.sum())}
-    if boxes:
+    if rec.obstacles:
         gaps = np.full(len(p), 10.0)
-        centres = [b.mean(axis=0) for b in boxes]
-        for box, centre in zip(boxes, centres):
+        for kind, *shape in rec.obstacles.values():
+            centre = shape[:2] if kind == 'circle' else shape[0].mean(axis=0)
             near = np.hypot(p[:, 1] - centre[0], p[:, 2] - centre[1]) < 1.5
             for i in np.nonzero(near)[0]:
-                gaps[i] = min(gaps[i], rect_gap(car_corners(p[i, 1], p[i, 2], p[i, 3]), box))
-        out['obstacle'] = {'count': len(boxes), 'min_gap_m': float(gaps.min()),
+                car = car_corners(p[i, 1], p[i, 2], p[i, 3])
+                gap = circle_gap(car, *shape) if kind == 'circle' else rect_gap(car, shape[0])
+                gaps[i] = min(gaps[i], gap)
+        out['obstacle'] = {'count': len(rec.obstacles), 'min_gap_m': float(gaps.min()),
                            'contact_events': events(gaps <= 0.0)}
     if len(rec.estimate) > 10:
         e = np.array(rec.estimate)
@@ -243,7 +247,6 @@ def main():
     ap.add_argument('--duration-sim', type=float, default=0.0,
                     help='stamp seconds of driving to record (overrides --duration)')
     ap.add_argument('--laps', type=int, default=0, help='stop after this many full laps')
-    ap.add_argument('--obstacles', default='', help='the yaml the world was built with')
     ap.add_argument('--out', default='baseline.json')
     ap.add_argument('--start-timeout', type=float, default=180.0)
     ap.add_argument('--no-wait', action='store_true',
@@ -252,7 +255,6 @@ def main():
 
     raceline = sim_common.load_raceline(args.map)
     map_dir = sim_common.map_dir(args.map)
-    boxes = load_obstacles(args.obstacles, os.path.join(map_dir, 'grid')) if args.obstacles else []
     occupied, res, ox, oy = sim_common.load_grid(args.map)
     grid = (distance_transform_edt(~occupied) * res, res, ox, oy)
     rclpy.init()
@@ -293,7 +295,7 @@ def main():
 
     while running():
         rclpy.spin_once(rec, timeout_sec=0.1)
-    out = summarise(rec, raceline['line'], raceline, boxes)
+    out = summarise(rec, raceline['line'], raceline)
     out['started_after_s'] = started_after
     with open(args.out, 'w') as fh:
         json.dump(out, fh, indent=1)

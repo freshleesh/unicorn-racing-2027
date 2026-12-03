@@ -9,12 +9,12 @@ install(PROGRAMS
   scripts/run_scenario.py
   scripts/run_identification.py
   scripts/eval_geometry.py
-  scripts/gt_obstacles.py
   scripts/localization_emulator.py
   scripts/localization_model.py
   scripts/plant_residual_check.py
   scripts/relocate.py
   scripts/sim_markers.py
+  scripts/sim_obstacles.py
   DESTINATION lib/${PROJECT_NAME})
 
 install(DIRECTORY launch/ DESTINATION share/${PROJECT_NAME}/launch)

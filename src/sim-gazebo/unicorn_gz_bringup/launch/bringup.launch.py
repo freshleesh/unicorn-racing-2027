@@ -6,8 +6,10 @@
 Publishes /scan, /microstrain/imu/data, /vesc/sensors/core, /vesc/odom, /clock, /sim/odom_truth, /sim/gt_state and
 (localization:=emulator) /locest/odometry with TF map -> base_link. Commands go to /drive (team cmd_gate).
 """
+import atexit
 import glob
 import os
+import re
 import subprocess
 import sys
 
@@ -46,6 +48,7 @@ def _setup(context):
         raise RuntimeError('UNICORN_WS is not set: source unicorn.sh')
     sys.path.insert(0, os.path.join(get_package_prefix('unicorn_gz_bringup'), 'lib', 'unicorn_gz_bringup'))
     import sim_common
+    atexit.register(sim_common.reap_descendants)
 
     name = arg('map')
     lib = lambda pkg, script: os.path.join(get_package_prefix(pkg), 'lib', pkg, script)  # noqa: E731
@@ -55,9 +58,8 @@ def _setup(context):
                    os.path.join(ws, 'maps', name, 'grid', f'{name}.yaml'),
                    '--base-world', os.path.join(get_package_share_directory('unicorn_gz_worlds'), 'worlds', 'sensors_1ms.sdf'),
                    '--downsample', arg('wall_collision_downsample')]
-        if arg('obstacles'):
-            command += ['--obstacles', arg('obstacles')]
         world = _run(command)
+    world_name = re.search(r'<world\s+name="([^"]+)"', open(world).read()).group(1)
 
     raceline = sim_common.load_raceline(name)
     x, y, yaw = sim_common.spawn_pose(raceline, float(arg('start_s')), float(arg('start_d')))
@@ -116,9 +118,9 @@ def _setup(context):
                               'init_from': '/sim/odom_truth'}.items()))
     elif localization != 'none':
         raise RuntimeError(f'localization:={localization} (emulator | locest | none)')
-    if arg('obstacles'):
-        nodes.append(Node(package='unicorn_gz_bringup', executable='gt_obstacles.py', name='gt_obstacles', output='screen',
-                          parameters=[{'obstacles_yaml': arg('obstacles'), 'map_dir': os.path.join(ws, 'maps', name, 'grid')}]))
+    nodes.append(Node(package='unicorn_gz_bringup', executable='sim_obstacles.py', name='sim_obstacles', output='screen',
+                      parameters=[{'world': world_name, 'map': name, 'obstacles_yaml': arg('obstacles'),
+                                   'diameter': float(arg('obstacle_diameter')), 'height': float(arg('obstacle_height'))}]))
     if flag('rviz'):
         nodes.append(ExecuteProcess(
             cmd=['rviz2', '-d', os.path.join(get_package_share_directory('unicorn_gz_bringup'), 'rviz', 'sim.rviz')],
@@ -132,7 +134,9 @@ def generate_launch_description():
         declare('map', 'map_1127_1959', 'folder in $UNICORN_WS/maps (grid/<map>.yaml and raceline/raceline.csv)'),
         declare('world', 'auto', 'auto: walls from the map (cached in ~/.cache/unicorn_gz); or the path of a world sdf'),
         declare('wall_collision_downsample', '2', 'NxN pooling of the wall collision boxes (the lidar sees the full-resolution mesh)'),
-        declare('obstacles', '', 'yaml of static box obstacles, see config/obstacles_example.yaml'),
+        declare('obstacles', '', 'yaml of obstacles (cylinder: diameter, box: size), see config/obstacles_example.yaml'),
+        declare('obstacle_diameter', '0.30', '[m] diameter of cylinders added with the RViz Publish Point tool; ros2 param set /sim_obstacles diameter changes it'),
+        declare('obstacle_height', '0.50', '[m] height of those cylinders; the lidar plane is 0.14 m above the ground'),
         declare('gzgui', 'false', 'Gazebo GUI; together with RViz it lowers the real-time factor a lot'),
         declare('rviz', 'false', 'start RViz with rviz/sim.rviz'),
         declare('vehicle', 'SIM', 'folder under src/unicorn-mppi/config: the simulated car'),

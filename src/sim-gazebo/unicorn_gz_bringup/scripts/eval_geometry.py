@@ -30,6 +30,19 @@ def rect_gap(a, b):
     return float(best)
 
 
+def circle_gap(rect, cx, cy, radius):
+    """Free distance between a rectangle (corners as from box_corners) and a circle; negative on overlap."""
+    u = (rect[0] - rect[3]) / np.linalg.norm(rect[0] - rect[3])
+    v = (rect[1] - rect[0]) / np.linalg.norm(rect[1] - rect[0])
+    centre = rect.mean(axis=0)
+    half_u = np.linalg.norm(rect[0] - rect[3]) / 2
+    half_v = np.linalg.norm(rect[1] - rect[0]) / 2
+    rel = np.array([cx, cy]) - centre
+    du, dv = abs(rel @ u) - half_u, abs(rel @ v) - half_v
+    outside = math.hypot(max(du, 0.0), max(dv, 0.0))
+    return float(outside + min(max(du, dv), 0.0) - radius)
+
+
 def crossing_times(t, x, y, line, reach=2.5):
     x0, y0, heading = line
     c, s = math.cos(heading), math.sin(heading)

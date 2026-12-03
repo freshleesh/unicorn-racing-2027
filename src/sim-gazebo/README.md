@@ -8,8 +8,8 @@ This directory depends on `src/unicorn-mppi`; `src/unicorn-mppi` never depends o
 |---|---|
 | `unicorn_gz_plugins` | System plugin: tyre and actuator forces from `vehicle_dynamics`, VESC/IMU/odometry outputs, relocation. |
 | `unicorn_gz_description` | Car model (xacro) generated from `config/<vehicle>/` and the team files; `gen_model.py`. |
-| `unicorn_gz_worlds` | Worlds and `map_to_world.py` (walls from `maps/<map>/grid/<map>.yaml`, optional box obstacles). |
-| `unicorn_gz_bringup` | Launch files, localization emulator, relocation node, RViz config, closed-loop and identification drivers. |
+| `unicorn_gz_worlds` | Worlds and `map_to_world.py` (walls from `maps/<map>/grid/<map>.yaml`). |
+| `unicorn_gz_bringup` | Launch files, localization emulator, relocation node, obstacle node, RViz config, closed-loop and identification drivers. |
 
 ## Run
 
@@ -30,13 +30,67 @@ Commands go to `/drive`, exactly as on the car; any controller that publishes th
 | `vehicle`, `surface` | `SIM`, `default` | Simulated car: `config/<vehicle>/`, `tires/<surface>.yaml`. |
 | `localization` | `emulator` | `emulator`: error model on the true pose; `locest`: the real locest node on `/scan`, IMU and wheel; `none`. |
 | `preset`, `seed` | `moderate`, 3 | Emulator error: `none`, `moderate` (bias 2 cm / 2 cm / 0.3 deg, tau 2 s, noise, delay), `bad`. |
-| `obstacles` | | Yaml of static boxes (`config/obstacles_example.yaml`); also published as `/sim/gt_obstacles/poses`. |
+| `obstacles` | | Yaml of obstacles placed at start (`config/obstacles_example.yaml`: `diameter` for a cylinder, `size` for a box, per obstacle). |
+| `obstacle_diameter`, `obstacle_height` | 0.30, 0.50 | [m] Cylinders added with the RViz Publish Point tool; see [Obstacles](#obstacles). |
 | `command_delay` | 0.01 | [s] Link delay behind the `cmd_gate` tick (gate hold about 10 ms + 10 ms = MPPI `apply_delay` 0.02). |
 | `perturbation`, `mu_scale`, `mass_scale`, ... | | Model perturbations (`config/perturbations/`), applied when the model is generated. |
 | `world` | `auto` | Generated from the map and cached in `~/.cache/unicorn_gz`; or the path of an sdf (the flat `sensors_1ms.sdf`). |
 | `rviz`, `gzgui` | false | RViz with `rviz/sim.rviz`; Gazebo client. **Gazebo GUI and RViz together lower the real-time factor a lot on the laptop.** |
 
 Gazebo's `gz` launcher needs the conda `libprotobuf` preloaded, otherwise it crashes in transport discovery; the launch file sets `LD_PRELOAD` for that one process only.
+
+## RViz
+
+```bash
+source unicorn.local.sh && source src/sim-gazebo/sim_env.sh     # the same two lines in every terminal that talks to the simulator
+rviz2 -d src/sim-gazebo/unicorn_gz_bringup/rviz/sim.rviz
+```
+
+`rviz:=true` on the bringup does the same. When RViz is started by hand (`rviz:=false`), its terminal must have both files sourced: without `sim_env.sh` it is on ROS domain 0 and shows nothing.
+The configuration has Fixed Frame `map`, `/map` with durability Transient Local, `/scan`, the raceline, the truth footprint (red, `/sim/footprint_truth`) and the estimate footprint (blue, `/sim/footprint_estimate`),
+the simulated obstacles (`/sim/obstacles/markers`), the detected ones (`/obstacles/markers`), `/mppi/optimal_path`, `/mppi/markers` and `/mppi/candidates`; the 2D Pose Estimate and Publish Point tools are in the toolbar.
+Candidates are published only when MPPI runs with `candidates:=true` (`ros2 param set /mppi publish_candidates true` switches them on while driving).
+
+## Obstacles
+
+`sim_obstacles.py` creates and removes Gazebo models through the world services (`/world/<world>/create` and `/remove`, called with the gz-transport Python binding; the `gz` command line is not needed).
+
+| Action | How |
+|---|---|
+| Add | RViz **Publish Point**, click on the map: a cylinder of `diameter` m and `height` m appears there (`/clicked_point`, frame `map`). |
+| Remove one | Click inside an obstacle (within its radius plus `remove_margin`, 5 cm). |
+| Remove all | `ros2 service call /sim/obstacles/clear std_srvs/srv/Empty` |
+| Diameter | `ros2 param set /sim_obstacles diameter 0.4`; applies from the next click. `height` works the same; it must stay well above the lidar plane (0.14 m). |
+| Save | `ros2 service call /sim/obstacles/save std_srvs/srv/Trigger`: writes `~/.cache/unicorn_gz/obstacles/obstacles_<time>.yaml` (the path is in the reply); start with `obstacles:=<file>` to get the same layout again. |
+
+Obstacle yaml: `{s, d}` (raceline arc length and offset to its left) or `{x, y}` in the map frame; `diameter` makes a cylinder, `size: [l, w, h]` a box (optional `yaw`).
+The ground truth is published as `/sim/gt_obstacles/poses` and `/sim/obstacles/markers`; the run recorder uses the markers for obstacle gaps.
+
+The team `obstacle_node` detects the models from `/scan` and publishes the centres on `/obstacles/poses`; MPPI sees only centres and treats each as a circle of `obstacle_radius` (`mppi.yaml`, 0.15 m).
+A cylinder of diameter 0.30 m therefore matches what MPPI assumes; a thicker one is under-estimated by MPPI and the car can hit it.
+
+## Starting, stopping, leftovers
+
+MPPI publishes nothing until the first odometry message arrives: `/state_estimator/odom` for `state_source:=estimate` (`mppi.launch.py` starts the state estimator then), `/sim/odom_truth` for `truth`.
+The estimator publishes after it has `/locest/odometry` and IMU data and has calibrated the gyro bias at standstill, so keep the car still for the first seconds. Odometry older than `odom_timeout` makes MPPI brake (`reason: stale_odom` in `/mppi/diagnostics`).
+If the car does not move, check in this order: `ros2 topic hz /locest/odometry /state_estimator/odom`, `ros2 topic echo --once /mppi/diagnostics`, the `cmd_gate` log (`/drive active`), and that every terminal has domain 67.
+
+Ctrl-C on `bringup.launch.py`, `run_scenario.py` and `run_identification.py` stops Gazebo and every node they started (`SIGTERM` does the same).
+If a run was killed hard (`kill -9`, closed terminal), leftover nodes cause "node name already exists" warnings and mixed results; discard such a run and clean up:
+
+```bash
+src/sim-gazebo/sim_kill.sh --dry-run    # list: every ROS or gz process on domain 67 (shells and rviz2 are kept)
+src/sim-gazebo/sim_kill.sh              # stop them (--rviz includes rviz2)
+```
+
+## Parameters you will change
+
+| What | Where | Notes |
+|---|---|---|
+| Speed factor on the raceline speed | MPPI node parameter `reference_speed_scale`; launch argument `speed_scale` of `mppi.launch.py`; `--ctrl-arg speed_scale:=0.7` of `run_scenario.py` | The launch argument and `--ctrl-arg` set the parameter at start; `ros2 param set /mppi reference_speed_scale 0.8` changes it while driving. |
+| Candidate trajectories | `candidates:=true` (launch); `publish_candidates`, `candidate_count`, `candidate_rate` (node) | Off by default; about 50 trajectories at most 10 Hz. |
+| Obstacle diameter and height | `obstacle_diameter`, `obstacle_height` (bringup); `diameter`, `height` of `/sim_obstacles` | See above. |
+| MPPI obstacle size | `obstacle_radius` in `mppi.yaml` | Radius, not diameter. |
 
 ## Interfaces
 
@@ -53,6 +107,7 @@ Gazebo's `gz` launcher needs the conda `libprotobuf` preloaded, otherwise it cra
 | `/sim/relocate` (in), `/sim/relocated` (out) | `PoseStamped`, `Empty` | Used by the relocation node. |
 | `/sim/coast`, `/sim/tire_scale` (in) | `Bool`, `Float32MultiArray` | Release the motor; scale grip and cornering stiffness at run time. |
 | `/sim/raceline`, `/sim/footprint_truth`, `/sim/footprint_estimate` | `Path`, `PolygonStamped` | RViz helpers. |
+| `/clicked_point` (in), `/sim/gt_obstacles/poses`, `/sim/obstacles/markers` (out) | `PointStamped`, `PoseArray`, `MarkerArray` | Obstacle node. |
 
 Old stack topic to new: `/car_state/odom` -> `/sim/odom_truth` (truth) and `/state_estimator/odom` (estimate); `/state_estimate/*` -> `/state_estimator/*`;
 `/sim/localization/odom` -> `/locest/odometry`; `/vesc/high_level/ackermann_cmd` -> `/drive`; `/vesc/sensors/imu/raw` -> `/microstrain/imu/data`; the plugin takes
@@ -72,7 +127,7 @@ ros2 run unicorn_gz_bringup run_scenario.py --out /tmp/run2 --controller ff --du
 ros2 run unicorn_gz_bringup run_identification.py --action record_and_fit --bag ~/ident/sim1
 ```
 
-`run_scenario.py` starts the simulator and the controller on domain 67, records `/sim/odom_truth` (lap times, distance to walls from the map grid, obstacle contacts, stalls, estimate error against the truth, MPPI diagnostics),
+`run_scenario.py` starts the simulator and the controller on domain 67 (own Gazebo partition), records `/sim/odom_truth` (lap times, distance to walls from the map grid, obstacle contacts, stalls, estimate error against the truth, MPPI diagnostics),
 writes `<out>.json` and `<out>.npz`, and stops everything. `--controller ff` starts the team `ff_controller` with its own `ff_controller.yaml`; `--detect` also starts the team `obstacle_node`.
 `run_identification.py` records on the flat world with the test car `SIM_IDTEST` (the estimator and the fit start from `SIM`) and fits afterwards; see `src/unicorn-mppi/unicorn_identification/README.md`.
 

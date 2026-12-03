@@ -8,7 +8,7 @@ import yaml
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'scripts'))
 import eval_geometry  # noqa: E402
-from eval_geometry import (car_corners, coverage, crossing_times, passes_and_flips,  # noqa: E402
+from eval_geometry import (car_corners, circle_gap, coverage, crossing_times, passes_and_flips,  # noqa: E402
                            rect_gap, stalls)
 
 
@@ -102,3 +102,12 @@ def test_the_judged_outline_is_as_wide_as_the_models_wheels():
     assert math.isclose(eval_geometry.CAR_WIDTH, track + wheel, abs_tol=1e-4)
     a, b = car_corners(0.0, 0.0, 0.0), car_corners(0.0, track + wheel - 0.01, 0.0)
     assert rect_gap(a, b) < 0.0
+
+
+def test_circle_gap_side_corner_and_overlap():
+    rect = eval_geometry.box_corners(0.0, 0.0, 0.0, 1.0, 0.4)
+    assert math.isclose(circle_gap(rect, 0.0, 0.5, 0.15), 0.15, abs_tol=1e-9)
+    assert math.isclose(circle_gap(rect, 0.8, 0.5, 0.1), math.hypot(0.3, 0.3) - 0.1, abs_tol=1e-9)
+    assert circle_gap(rect, 0.0, 0.3, 0.15) < 0.0
+    rotated = eval_geometry.box_corners(1.0, 2.0, math.pi / 2, 1.0, 0.4)
+    assert math.isclose(circle_gap(rotated, 1.5, 2.0, 0.1), 0.2, abs_tol=1e-9)
