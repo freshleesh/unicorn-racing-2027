@@ -7,42 +7,12 @@ import argparse
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sim_common  # noqa: E402
-
-
-def alive(group):
-    try:
-        os.killpg(group, 0)
-        return True
-    except ProcessLookupError:
-        return False
-
-
-def stop(process):
-    for sig, wait in ((signal.SIGINT, 15.0), (signal.SIGTERM, 5.0), (signal.SIGKILL, 3.0)):
-        if not alive(process.pid):
-            break
-        try:
-            os.killpg(process.pid, sig)
-        except ProcessLookupError:
-            break
-        end = time.monotonic() + wait
-        while alive(process.pid) and time.monotonic() < end:
-            process.poll()
-            time.sleep(0.2)
-    process.wait(timeout=10)
-
-
-def start(command, log, env):
-    with open(log, 'w') as handle:
-        return subprocess.Popen(command, stdout=handle, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                env=env, start_new_session=True)
 
 
 def controller_command(kind, name, ctrl_args):
@@ -89,29 +59,27 @@ def main():
         launch += [f'start_s:={args.start_s}', f'start_d:={args.start_d}']
     out = os.path.abspath(args.out)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    env = sim_common.sim_env(f'scenario{os.getpid()}')
-    processes, died, before = [], [], ''
-    sim = start(['ros2', 'launch', 'unicorn_gz_bringup', 'bringup.launch.py', *launch], out + '.sim.log', env)
-    processes.append(sim)
-    try:
+    partition = f'scenario{os.getpid()}'
+    env = sim_common.sim_env(partition)
+    died, before = [], ''
+    with sim_common.Processes(partition) as processes:
+        processes.start(['ros2', 'launch', 'unicorn_gz_bringup', 'bringup.launch.py', *launch], out + '.sim.log', env)
         if os.path.exists(out + '.json'):
             os.remove(out + '.json')
         time.sleep(args.settle)
         wait_ready(env, args.start_timeout)
         if args.detect:
             root = os.path.join(os.environ['UNICORN_WS'], 'maps')
-            processes.append(start(['ros2', 'run', 'locest_ros', 'obstacle_node', '--ros-args', '-p', f'map:={args.map}',
-                                    '-p', f'maps_root:={root}', '-p', 'use_sim_time:=true'], out + '.detect.log', env))
+            processes.start(['ros2', 'run', 'locest_ros', 'obstacle_node', '--ros-args', '-p', f'map:={args.map}',
+                             '-p', f'maps_root:={root}', '-p', 'use_sim_time:=true'], out + '.detect.log', env)
         if args.controller != 'none':
-            processes.append(start(controller_command(args.controller, args.map, args.ctrl_arg), out + '.ctrl.log', env))
+            processes.start(controller_command(args.controller, args.map, args.ctrl_arg), out + '.ctrl.log', env)
         recorder = ['ros2', 'run', 'unicorn_gz_bringup', 'run_recorder.py', '--map', args.map, '--out', out + '.json',
                     '--start-timeout', str(args.start_timeout)]
         if args.laps:
             recorder += ['--laps', str(args.laps)]
         if args.duration_sim:
             recorder += ['--duration-sim', str(args.duration_sim)]
-        if args.obstacles:
-            recorder += ['--obstacles', os.path.abspath(args.obstacles)]
         if args.no_wait:
             recorder += ['--no-wait']
         result = subprocess.run(recorder, capture_output=True, text=True, timeout=args.timeout, env=env)
@@ -120,9 +88,6 @@ def main():
         with open(out + '.sim.log') as log:
             before = log.read().split('signal_handler(SIGINT')[0]
         died = re.findall(r'\[ERROR\] \[([\w.-]+)\]: process has died', before)
-    finally:
-        for process in reversed(processes):
-            stop(process)
 
     if not os.path.exists(out + '.json'):
         raise SystemExit(f'no result; see {out}.sim.log (died: {died})')
@@ -177,4 +142,7 @@ def one_line(name, d):
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit('interrupted: simulator and nodes stopped')

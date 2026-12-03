@@ -13,7 +13,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sim_common  # noqa: E402
-from run_scenario import start, stop, wait_ready  # noqa: E402
+from run_scenario import wait_ready  # noqa: E402
 
 
 def main():
@@ -46,17 +46,18 @@ def main():
     elif not bags:
         raise SystemExit('--action fit needs --bag')
     out = os.path.abspath(os.path.expanduser(args.out)) if args.out else bags[0] + '_fit'
-    env = sim_common.sim_env(f'ident{os.getpid()}')
+    partition = f'ident{os.getpid()}'
+    env = sim_common.sim_env(partition)
 
     if args.action != 'fit':
         worlds = subprocess.run(['ros2', 'pkg', 'prefix', 'unicorn_gz_worlds'], capture_output=True, text=True,
                                 env=env).stdout.strip()
         flat = os.path.join(worlds, 'share', 'unicorn_gz_worlds', 'worlds', 'sensors_1ms.sdf')
-        sim = start(['ros2', 'launch', 'unicorn_gz_bringup', 'bringup.launch.py', f'world:={flat}',
-                     f'vehicle:={args.sim_vehicle}', f'surface:={args.surface}', f'preset:={args.preset}',
-                     f'seed:={args.seed}', f'command_delay:={args.command_delay}', f'gzgui:={args.gzgui}',
-                     'spawn_x:=0', 'spawn_y:=0', 'spawn_yaw:=0'], bags[0] + '.sim.log', env)
-        try:
+        with sim_common.Processes(partition) as processes:
+            processes.start(['ros2', 'launch', 'unicorn_gz_bringup', 'bringup.launch.py', f'world:={flat}',
+                             f'vehicle:={args.sim_vehicle}', f'surface:={args.surface}', f'preset:={args.preset}',
+                             f'seed:={args.seed}', f'command_delay:={args.command_delay}', f'gzgui:={args.gzgui}',
+                             'spawn_x:=0', 'spawn_y:=0', 'spawn_yaw:=0'], bags[0] + '.sim.log', env)
             wait_ready(env, 180.0)
             meta = json.dumps({'mode': 'sim', 'vehicle': args.vehicle, 'sim_vehicle': args.sim_vehicle,
                                'surface': args.surface, 'localization_preset': args.preset,
@@ -66,12 +67,10 @@ def main():
                       'coast_topic:=/sim/coast', 'use_sim_time:=true']
             if args.maneuvers:
                 record.append(f'maneuvers:={os.path.abspath(args.maneuvers)}')
-            runner = start(record, bags[0] + '.record.log', env)
+            runner = processes.start(record, bags[0] + '.record.log', env)
             while runner.poll() is None:
                 time.sleep(2.0)
             print(f'recorded {bags[0]} (exit {runner.returncode})')
-        finally:
-            stop(sim)
     if args.action == 'record':
         return 0
     fit = ['ros2', 'run', 'unicorn_identification', 'ident_fit.py', '--bag', *bags, '--vehicle', args.vehicle,
@@ -84,4 +83,7 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit('interrupted: simulator and nodes stopped')
