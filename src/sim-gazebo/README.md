@@ -34,6 +34,7 @@ Commands go to `/drive`, exactly as on the car; any controller that publishes th
 | `obstacle_diameter`, `obstacle_height` | 0.30, 0.50 | [m] Cylinders added with the RViz Publish Point tool; see [Obstacles](#obstacles). |
 | `command_delay` | 0.01 | [s] Link delay behind the `cmd_gate` tick (gate hold about 10 ms + 10 ms = MPPI `apply_delay` 0.02). |
 | `perturbation`, `mu_scale`, `mass_scale`, ... | | Model perturbations (`config/perturbations/`), applied when the model is generated. |
+| `walls` | `grid` | Walls of the generated world: `grid` from the map image, `curves` from the locest curve map `maps/<map>/locest/curves.npz` (the surfaces locest matches the scan against). |
 | `world` | `auto` | Generated from the map and cached in `~/.cache/unicorn_gz`; or the path of an sdf (the flat `sensors_1ms.sdf`). |
 | `rviz`, `gzgui` | false | RViz with `rviz/sim.rviz`; Gazebo client. **Gazebo GUI and RViz together lower the real-time factor a lot on the laptop.** |
 
@@ -128,7 +129,7 @@ ros2 run unicorn_gz_bringup run_identification.py --action record_and_fit --bag 
 ```
 
 `run_scenario.py` starts the simulator and the controller on domain 67 (own Gazebo partition), records `/sim/odom_truth` (lap times, distance to walls from the map grid, obstacle contacts, stalls, estimate error against the truth, MPPI diagnostics),
-writes `<out>.json` and `<out>.npz`, and stops everything. `--controller ff` starts the team `ff_controller` with its own `ff_controller.yaml`; `--detect` also starts the team `obstacle_node`.
+writes `<out>.json` and `<out>.npz`, and stops everything. `estimate_error` is the state estimator and `localization_error` the `/locest/odometry` input, both against the truth while the car is faster than 1 m/s. `--controller ff` starts the team `ff_controller` with its own `ff_controller.yaml`; `--detect` also starts the team `obstacle_node`.
 `run_identification.py` records on the flat world with the test car `SIM_IDTEST` (the estimator and the fit start from `SIM`) and fits afterwards; see `src/unicorn-mppi/unicorn_identification/README.md`.
 
 Tests: `colcon build --packages-select unicorn_gz_bringup --cmake-args -DBUILD_TESTING=ON && colcon test --packages-select unicorn_gz_bringup`.

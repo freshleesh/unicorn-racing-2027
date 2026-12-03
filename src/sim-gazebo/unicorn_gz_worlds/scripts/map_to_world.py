@@ -52,6 +52,29 @@ def load_occupancy(map_yaml_path, downsample=1):
     return occ, resolution, (float(origin[0]), float(origin[1])), map_dir, meta
 
 
+def occupancy_from_curves(curves_npz, map_yaml_path, resolution=0.01, thickness=0.15):
+    """Walls from the locest curve map (closed free-region boundaries): free between the outer and inner curve, wall band of `thickness` outside it."""
+    _, grid_res, origin_xy, _, meta = load_occupancy(map_yaml_path, 1)
+    with open(map_yaml_path) as f:
+        image = cv2.imread(os.path.join(os.path.dirname(os.path.abspath(map_yaml_path)), yaml.safe_load(f)['image']),
+                           cv2.IMREAD_UNCHANGED)
+    height, width = image.shape[:2]
+    scale = int(round(grid_res / resolution))
+    free = np.zeros((height * scale, width * scale), np.uint8)
+    data = np.load(curves_npz, allow_pickle=True)
+    curves = [data[k] for k in sorted(k for k in data.files if k.startswith('c'))]
+    to_px = lambda c: np.round((c - np.array(origin_xy)) / resolution).astype(np.int32)  # noqa: E731
+    outer = max(curves, key=lambda c: np.ptp(c[:, 0]) * np.ptp(c[:, 1]))
+    cv2.fillPoly(free, [to_px(outer)], 255)
+    for curve in curves:
+        if curve is not outer:
+            cv2.fillPoly(free, [to_px(curve)], 0)
+    band = int(round(thickness / resolution))
+    grown = cv2.dilate(free, np.ones((2 * band + 1, 2 * band + 1), np.uint8))
+    occ = np.where((grown > 0) & (free == 0), 100, 0).astype(np.int8)
+    return occ, resolution, origin_xy
+
+
 def merge_rows_to_strips(occ_row):
     spans = []
     in_run = False
@@ -133,12 +156,20 @@ def walls_to_sdf_model(mesh_path, boxes, resolution, origin_xy, wall_height, mod
     return model
 
 
-def generate(map_yaml_path, base_world_path, wall_height, downsample, mesh_path):
-    occ, resolution, origin_xy, _, _ = load_occupancy(map_yaml_path, 1)
+def generate(map_yaml_path, base_world_path, wall_height, downsample, mesh_path, curves=''):
+    if curves:
+        occ, resolution, origin_xy = occupancy_from_curves(curves, map_yaml_path)
+    else:
+        occ, resolution, origin_xy, _, _ = load_occupancy(map_yaml_path, 1)
     visual_boxes = build_boxes(occ)
     write_stl(mesh_path, visual_boxes, resolution, origin_xy, wall_height)
 
-    c_occ, c_res, _, _, _ = load_occupancy(map_yaml_path, downsample)
+    if curves:
+        h, w = occ.shape[0] // 2 * 2, occ.shape[1] // 2 * 2
+        c_occ = np.where((occ[:h, :w].reshape(h // 2, 2, w // 2, 2) == 100).any(axis=(1, 3)), 100, 0).astype(np.int8)
+        c_res = resolution * 2
+    else:
+        c_occ, c_res, _, _, _ = load_occupancy(map_yaml_path, downsample)
     collision_boxes = build_boxes(c_occ)
 
     base = ET.parse(base_world_path)
@@ -151,8 +182,8 @@ def generate(map_yaml_path, base_world_path, wall_height, downsample, mesh_path)
     return base, len(visual_boxes), len(collision_boxes), n_cells, occ.shape
 
 
-def cache_path(map_yaml_path, base_world_path, wall_height, downsample=1):
-    key = f'{os.path.abspath(map_yaml_path)}|{os.path.abspath(base_world_path)}|{wall_height}|ds{downsample}|mesh1'
+def cache_path(map_yaml_path, base_world_path, wall_height, downsample=1, curves=''):
+    key = f'{os.path.abspath(map_yaml_path)}|{os.path.abspath(base_world_path)}|{wall_height}|ds{downsample}|mesh1|curves:{curves}'
     h = hashlib.sha1(key.encode()).hexdigest()[:16]
     map_name = os.path.splitext(os.path.basename(map_yaml_path))[0]
     cache_dir = os.path.expanduser('~/.cache/unicorn_gz/worlds')
@@ -169,10 +200,11 @@ def main():
                      help='wall box height, metres (not measured)')
     ap.add_argument('--downsample', type=int, default=2,
                      help='NxN max-pooling for the COLLISION boxes only (default 2: 0.025 m -> 0.05 m); the visual mesh is always full resolution')
+    ap.add_argument('--curves', default='', help='locest curves.npz: build the walls from these closed curves instead of the map image')
     ap.add_argument('--force', action='store_true', help='regenerate even if a fresh cache entry exists')
     args = ap.parse_args()
 
-    out_path = cache_path(args.map_yaml, args.base_world, args.wall_height, args.downsample)
+    out_path = cache_path(args.map_yaml, args.base_world, args.wall_height, args.downsample, args.curves)
     newest_source = max(os.path.getmtime(args.map_yaml), os.path.getmtime(args.base_world))
     if not args.force and os.path.exists(out_path) and os.path.getmtime(out_path) > newest_source:
         sys.stdout.write(out_path)
@@ -180,7 +212,7 @@ def main():
 
     mesh_path = os.path.splitext(out_path)[0] + '.stl'
     tree, n_vis, n_col, n_cells, shape = generate(
-        args.map_yaml, args.base_world, args.wall_height, args.downsample, mesh_path)
+        args.map_yaml, args.base_world, args.wall_height, args.downsample, mesh_path, args.curves)
     tree.write(out_path, xml_declaration=True, encoding='unicode')
     print(f'[map_to_world] {shape[1]}x{shape[0]} cells, {n_cells} occupied -> '
           f'visual mesh of {n_vis} boxes + {n_col} collision boxes -> {out_path}', file=sys.stderr)

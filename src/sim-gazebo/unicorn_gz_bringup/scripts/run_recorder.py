@@ -41,22 +41,24 @@ def yaw_of(q):
 
 
 class Recorder(Node):
-    def __init__(self, grid, pose_topic, estimate_topic):
+    def __init__(self, grid, pose_topic, estimate_topic, localization_topic=''):
         super().__init__('run_recorder')
         self.grid = grid
         self.sim_time = None
-        self.pose, self.estimate, self.gt, self.diag = [], [], [], []
+        self.pose, self.estimate, self.localization, self.gt, self.diag = [], [], [], [], []
         self.obstacles = {}
         self.create_subscription(Odometry, pose_topic, self.on_odom, 200)
         if estimate_topic:
             self.create_subscription(Odometry, estimate_topic, self.on_estimate, 200)
+        if localization_topic:
+            self.create_subscription(Odometry, localization_topic, self.on_localization, 200)
         self.create_subscription(Clock, '/clock', self.on_clock, 10)
         self.create_subscription(MarkerArray, '/sim/obstacles/markers', self.on_obstacles, 5)
         self.create_subscription(GtState, '/sim/gt_state', self.on_gt, 200)
         self.create_subscription(MppiDiagnostics, '/mppi/diagnostics', self.diag.append, 200)
 
     def clear(self):
-        for buffer in (self.pose, self.estimate, self.gt, self.diag):
+        for buffer in (self.pose, self.estimate, self.localization, self.gt, self.diag):
             buffer.clear()
 
     def on_obstacles(self, m):
@@ -83,9 +85,15 @@ class Recorder(Node):
                           yaw_of(p.orientation), m.twist.twist.linear.x, time.monotonic()))
 
     def on_estimate(self, m):
+        self.estimate.append(self.sample(m))
+
+    def on_localization(self, m):
+        self.localization.append(self.sample(m))
+
+    @staticmethod
+    def sample(m):
         p = m.pose.pose
-        self.estimate.append((seconds(m.header.stamp), p.position.x, p.position.y,
-                              yaw_of(p.orientation)))
+        return (seconds(m.header.stamp), p.position.x, p.position.y, yaw_of(p.orientation))
 
     def clearance(self, poses):
         dist, res, ox, oy = self.grid
@@ -144,6 +152,30 @@ def frenet_of(p, raceline):
         d = -(part[:, 1] - xy[k, 0]) * np.sin(psi[k]) + (part[:, 2] - xy[k, 1]) * np.cos(psi[k])
         out[a:a + 1000] = np.column_stack([part[:, 0], raceline['s'][k], d, part[:, 4]])
     return out
+
+
+def pose_error(samples, t, p):
+    """Error of a pose stream against the truth p (columns t, x, y, yaw, speed) while the car moves faster than 1 m/s; lateral and along are in the truth heading frame."""
+    if len(samples) <= 10:
+        return None
+    e = np.array(samples)
+    k = np.clip(np.searchsorted(t, e[:, 0]), 1, len(t) - 1)
+    w = (e[:, 0] - t[k - 1]) / np.maximum(t[k] - t[k - 1], 1e-9)
+    tx = p[k - 1, 1] + w * (p[k, 1] - p[k - 1, 1])
+    ty = p[k - 1, 2] + w * (p[k, 2] - p[k - 1, 2])
+    yaw_t = p[k - 1, 3] + w * np.angle(np.exp(1j * (p[k, 3] - p[k - 1, 3])))
+    dx, dy = e[:, 1] - tx, e[:, 2] - ty
+    lateral = -np.sin(yaw_t) * dx + np.cos(yaw_t) * dy
+    along = np.cos(yaw_t) * dx + np.sin(yaw_t) * dy
+    yaw_error = np.degrees(np.angle(np.exp(1j * (e[:, 3] - yaw_t))))
+    moving = np.interp(e[:, 0], t, np.abs(p[:, 4])) > 1.0
+    if not moving.any():
+        return None
+    return {'lateral_rms_m': float(np.sqrt(np.mean(lateral[moving] ** 2))),
+            'lateral_p95_m': float(np.percentile(np.abs(lateral[moving]), 95)),
+            'along_rms_m': float(np.sqrt(np.mean(along[moving] ** 2))),
+            'yaw_rms_deg': float(np.sqrt(np.mean(yaw_error[moving] ** 2))),
+            'yaw_p95_deg': float(np.percentile(np.abs(yaw_error[moving]), 95))}
 
 
 def summarise(rec, line, raceline):
@@ -211,26 +243,10 @@ def summarise(rec, line, raceline):
                 gaps[i] = min(gaps[i], gap)
         out['obstacle'] = {'count': len(rec.obstacles), 'min_gap_m': float(gaps.min()),
                            'contact_events': events(gaps <= 0.0)}
-    if len(rec.estimate) > 10:
-        e = np.array(rec.estimate)
-        k = np.searchsorted(t, e[:, 0])
-        k = np.clip(k, 1, len(t) - 1)
-        w = (e[:, 0] - t[k - 1]) / np.maximum(t[k] - t[k - 1], 1e-9)
-        tx = p[k - 1, 1] + w * (p[k, 1] - p[k - 1, 1])
-        ty = p[k - 1, 2] + w * (p[k, 2] - p[k - 1, 2])
-        yaw_t = p[k - 1, 3] + w * np.angle(np.exp(1j * (p[k, 3] - p[k - 1, 3])))
-        dx, dy = e[:, 1] - tx, e[:, 2] - ty
-        lateral = -np.sin(yaw_t) * dx + np.cos(yaw_t) * dy
-        along = np.cos(yaw_t) * dx + np.sin(yaw_t) * dy
-        yaw_error = np.degrees(np.angle(np.exp(1j * (e[:, 3] - yaw_t))))
-        moving = np.interp(e[:, 0], t, np.abs(p[:, 4])) > 1.0
-        if moving.any():
-            out['estimate_error'] = {
-                'lateral_rms_m': float(np.sqrt(np.mean(lateral[moving] ** 2))),
-                'lateral_p95_m': float(np.percentile(np.abs(lateral[moving]), 95)),
-                'along_rms_m': float(np.sqrt(np.mean(along[moving] ** 2))),
-                'yaw_rms_deg': float(np.sqrt(np.mean(yaw_error[moving] ** 2))),
-                'yaw_p95_deg': float(np.percentile(np.abs(yaw_error[moving]), 95))}
+    for key, samples in (('estimate_error', rec.estimate), ('localization_error', rec.localization)):
+        stats = pose_error(samples, t, p)
+        if stats:
+            out[key] = stats
     summary = mppi_summary(rec.diag)
     if summary:
         out['mppi'] = summary
@@ -243,6 +259,7 @@ def main():
     ap.add_argument('--map', required=True, help='map name under $UNICORN_WS/maps')
     ap.add_argument('--pose-topic', default='/sim/odom_truth')
     ap.add_argument('--estimate-topic', default='/state_estimator/odom', help='compared with the truth; empty = skip')
+    ap.add_argument('--localization-topic', default='/locest/odometry', help='the localization input, compared the same way; empty = skip')
     ap.add_argument('--duration', type=float, default=120.0, help='wall seconds')
     ap.add_argument('--duration-sim', type=float, default=0.0,
                     help='stamp seconds of driving to record (overrides --duration)')
@@ -258,7 +275,7 @@ def main():
     occupied, res, ox, oy = sim_common.load_grid(args.map)
     grid = (distance_transform_edt(~occupied) * res, res, ox, oy)
     rclpy.init()
-    rec = Recorder(grid, args.pose_topic, args.estimate_topic)
+    rec = Recorder(grid, args.pose_topic, args.estimate_topic, args.localization_topic)
     t0 = time.monotonic()
     first_stamp = None
     while not (rec.pose and (args.no_wait or abs(rec.pose[-1][4]) > 0.3)):
@@ -307,7 +324,7 @@ def main():
         flat = list(getattr(d, 'obstacles', []))
         used += [(t, *flat[i:i + 3]) for i in range(0, len(flat), 3)]
     np.savez(args.out.rsplit('.', 1)[0] + '.npz', pose=np.array(rec.pose),
-             estimate=np.array(rec.estimate), mppi=np.array(cycles), obstacles=np.array(used))
+             estimate=np.array(rec.estimate), localization=np.array(rec.localization), mppi=np.array(cycles), obstacles=np.array(used))
     print(json.dumps({k: v for k, v in out.items() if k != 'laps'}, indent=1))
     print('laps [s]:', ' '.join(f"{lap['time_s']:.3f}" for lap in out.get('laps', [])))
     rclpy.shutdown()

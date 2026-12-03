@@ -58,6 +58,10 @@ def _setup(context):
                    os.path.join(ws, 'maps', name, 'grid', f'{name}.yaml'),
                    '--base-world', os.path.join(get_package_share_directory('unicorn_gz_worlds'), 'worlds', 'sensors_1ms.sdf'),
                    '--downsample', arg('wall_collision_downsample')]
+        if arg('walls') == 'curves':
+            command += ['--curves', os.path.join(ws, 'maps', name, 'locest', 'curves.npz')]
+        elif arg('walls') != 'grid':
+            raise RuntimeError(f'walls:={arg("walls")} (grid | curves)')
         world = _run(command)
     world_name = re.search(r'<world\s+name="([^"]+)"', open(world).read()).group(1)
 
@@ -133,6 +137,7 @@ def generate_launch_description():
     return LaunchDescription([
         declare('map', 'map_1127_1959', 'folder in $UNICORN_WS/maps (grid/<map>.yaml and raceline/raceline.csv)'),
         declare('world', 'auto', 'auto: walls from the map (cached in ~/.cache/unicorn_gz); or the path of a world sdf'),
+        declare('walls', 'grid', 'grid: walls from the map image; curves: from the locest curve map (the surfaces the locest map was fitted to)'),
         declare('wall_collision_downsample', '2', 'NxN pooling of the wall collision boxes (the lidar sees the full-resolution mesh)'),
         declare('obstacles', '', 'yaml of obstacles (cylinder: diameter, box: size), see config/obstacles_example.yaml'),
         declare('obstacle_diameter', '0.30', '[m] diameter of cylinders added with the RViz Publish Point tool; ros2 param set /sim_obstacles diameter changes it'),
