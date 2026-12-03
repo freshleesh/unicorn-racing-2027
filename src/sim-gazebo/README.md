@@ -31,6 +31,8 @@ Commands go to `/drive`, exactly as on the car; any controller that publishes th
 | `localization` | `emulator` | `emulator`: error model on the true pose; `locest`: the real locest node on `/scan`, IMU and wheel; `none`. |
 | `preset`, `seed` | `moderate`, 3 | Emulator error: `none`, `moderate` (bias 2 cm / 2 cm / 0.3 deg, tau 2 s, noise, delay), `bad`. |
 | `obstacles` | | Yaml of obstacles placed at start (`config/obstacles_example.yaml`: `diameter` for a cylinder, `size` for a box, per obstacle). |
+| `detect` | `true` | Start the team `obstacle_node` as `/obstacles`. MPPI sees obstacles only through it; see [Detection](#detection). |
+| `detect_margin`, `detect_confirm` | 0.30, 3 | `obstacle_node` `margin` [m] and `confirm` [scans]; the team defaults. |
 | `obstacle_diameter`, `obstacle_height` | 0.30, 0.50 | [m] Cylinders added with the RViz Publish Point tool; see [Obstacles](#obstacles). |
 | `command_delay` | 0.01 | [s] Link delay behind the `cmd_gate` tick (gate hold about 10 ms + 10 ms = MPPI `apply_delay` 0.02). |
 | `perturbation`, `mu_scale`, `mass_scale`, ... | | Model perturbations (`config/perturbations/`), applied when the model is generated. |
@@ -68,8 +70,23 @@ Candidates are published only when MPPI runs with `candidates:=true` (`ros2 para
 Obstacle yaml: `{s, d}` (raceline arc length and offset to its left) or `{x, y}` in the map frame; `diameter` makes a cylinder, `size: [l, w, h]` a box (optional `yaw`).
 The ground truth is published as `/sim/gt_obstacles/poses` and `/sim/obstacles/markers`; the run recorder uses the markers for obstacle gaps.
 
-The team `obstacle_node` detects the models from `/scan` and publishes the centres on `/obstacles/poses`; MPPI sees only centres and treats each as a circle of `obstacle_radius` (`mppi.yaml`, 0.15 m).
-A cylinder of diameter 0.30 m therefore matches what MPPI assumes; a thicker one is under-estimated by MPPI and the car can hit it.
+### Detection
+
+**MPPI never sees the simulated obstacles themselves, only what is detected.** With `detect:=true` (default) the bringup starts the team `obstacle_node`, which finds them in `/scan` and publishes the centres on `/obstacles/poses` (markers: `/obstacles/markers`).
+MPPI treats each centre as a circle of `obstacle_radius` (`mppi.yaml`, 0.15 m), so a cylinder of diameter 0.30 m matches what it assumes; a thicker one is under-estimated and the car can hit it.
+With `detect:=false` the car drives into them. `mppi.launch.py` does not start the detector: on the car the `obstacles` profile of `unicorn_manager` runs the same node.
+
+The node needs `/locest/odometry` and `maps/<map>/locest/curves.npz`. With `localization:=none` or a map without that file the bringup warns and does not start it.
+
+**Obstacles that are not there.** The node places each scan with the newest pose it has, and in the simulator that pose is older than the scan (about 37 ms with the emulator, 90 ms with locest).
+In corners the walls then shift into the track and are reported as obstacles. Measured on `map_1127_1959` with no obstacle placed, `speed_scale:=0.5`:
+
+| Localization | Detector messages with a false obstacle | Lap, `detect:=false` | Lap, `detect:=true` |
+|---|---|---|---|
+| `emulator` | 15 % | 12.67 s | 14.03 s |
+| `locest` | 31 % | 12.66 s | 16.28 s |
+
+Use `detect:=false` for runs without obstacles (lap times, tracking error). A larger `detect_margin` reduces false obstacles but does not remove them and finds real ones later: replaying recorded scans, 0.30 / 0.40 m gave false obstacles in 22 / 9 % of the scans and the first detection of a 0.30 m cylinder at about 3.8 / 1.7 m.
 
 ## Starting, stopping, leftovers
 
@@ -176,7 +193,7 @@ ros2 run unicorn_gz_bringup run_identification.py --action record_and_fit --bag 
 ```
 
 `run_scenario.py` starts the simulator and the controller on domain 67 (own Gazebo partition), records `/sim/odom_truth` (lap times, distance to walls from the map grid, obstacle contacts, stalls, estimate error against the truth, MPPI diagnostics),
-writes `<out>.json` and `<out>.npz`, and stops everything. `estimate_error` is the state estimator and `localization_error` the `/locest/odometry` input, both against the truth while the car is faster than 1 m/s. `--controller ff` starts the team `ff_controller` with its own `ff_controller.yaml`; `--detect` also starts the team `obstacle_node`.
+writes `<out>.json` and `<out>.npz`, and stops everything. `estimate_error` is the state estimator and `localization_error` the `/locest/odometry` input, both against the truth while the car is faster than 1 m/s. `--controller ff` starts the team `ff_controller` with its own `ff_controller.yaml`. The runners start the bringup with `detect:=false`; `run_scenario.py --detect` sets `detect:=true` and copies the detector's lines to `<out>.detect.log`.
 `run_identification.py` records on the flat world with the test car `SIM_IDTEST` (the estimator and the fit start from `SIM`) and fits afterwards; see `src/unicorn-mppi/unicorn_identification/README.md`.
 
 Tests: `colcon build --packages-select unicorn_gz_bringup --cmake-args -DBUILD_TESTING=ON && colcon test --packages-select unicorn_gz_bringup`.

@@ -57,7 +57,7 @@ def main():
             processes.start(['ros2', 'launch', 'unicorn_gz_bringup', 'bringup.launch.py', f'world:={flat}',
                              f'vehicle:={args.sim_vehicle}', f'surface:={args.surface}', f'preset:={args.preset}',
                              f'seed:={args.seed}', f'command_delay:={args.command_delay}', f'gzgui:={args.gzgui}',
-                             'spawn_x:=0', 'spawn_y:=0', 'spawn_yaw:=0'], bags[0] + '.sim.log', env)
+                             'spawn_x:=0', 'spawn_y:=0', 'spawn_yaw:=0', 'detect:=false'], bags[0] + '.sim.log', env)
             wait_ready(env, 180.0)
             meta = json.dumps({'mode': 'sim', 'vehicle': args.vehicle, 'sim_vehicle': args.sim_vehicle,
                                'surface': args.surface, 'localization_preset': args.preset,

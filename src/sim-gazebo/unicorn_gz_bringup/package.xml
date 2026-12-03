@@ -19,6 +19,7 @@
   <exec_depend>unicorn_vehicle_params</exec_depend>
   <exec_depend>unicorn_bringup</exec_depend>
   <exec_depend>vesc_ackermann</exec_depend>
+  <exec_depend>locest_ros</exec_depend>
   <exec_depend>ros_gz_sim</exec_depend>
   <exec_depend>ros_gz_bridge</exec_depend>
   <exec_depend>nav2_map_server</exec_depend>

@@ -19,6 +19,7 @@ from launch.actions import (DeclareLaunchArgument, ExecuteProcess, GroupAction, 
                             OpaqueFunction, SetEnvironmentVariable)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.logging import get_logger
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, PushRosNamespace, SetParameter
 
@@ -49,6 +50,22 @@ def _remote_view(ws):
     return ExecuteProcess(
         cmd=[sys.executable, os.path.join(ws, 'tools', 'unicorn_bridge.py'), '--car', '67', '--wifi', '68'],
         additional_env={'CYCLONEDDS_URI': f'file://{config}'}, name='sim_remote_bridge', output='screen')
+
+
+def _detector(ws, name, localization, margin, confirm):
+    """The team obstacle_node as /obstacles, or None where it cannot detect anything; team obstacles.launch.py has no use_sim_time."""
+    curves = os.path.join(ws, 'maps', name, 'locest', 'curves.npz')
+    reason = None
+    if localization == 'none':
+        reason = 'localization:=none publishes no /locest/odometry'
+    elif not os.path.isfile(curves):
+        reason = f'{curves} is missing'
+    if reason:
+        get_logger('bringup').warning(f'obstacle detection is not started: {reason}. MPPI will not see obstacles.')
+        return None
+    return Node(package='locest_ros', executable='obstacle_node', name='obstacles', output='screen',
+                parameters=[{'map': name, 'maps_root': os.path.join(ws, 'maps'), 'use_sim_time': True,
+                             'margin': float(margin), 'confirm': int(confirm)}])
 
 
 def _setup(context):
@@ -140,6 +157,10 @@ def _setup(context):
     nodes.append(Node(package='unicorn_gz_bringup', executable='sim_obstacles.py', name='sim_obstacles', output='screen',
                       parameters=[{'world': world_name, 'map': name, 'obstacles_yaml': arg('obstacles'),
                                    'diameter': float(arg('obstacle_diameter')), 'height': float(arg('obstacle_height'))}]))
+    if flag('detect'):
+        detector = _detector(ws, name, localization, arg('detect_margin'), arg('detect_confirm'))
+        if detector:
+            nodes.append(detector)
     if flag('remote_view'):
         nodes.append(_remote_view(ws))
     if flag('rviz'):
@@ -157,6 +178,9 @@ def generate_launch_description():
         declare('walls', 'auto', 'grid: walls from the map image; curves: from the locest curve map (the surfaces locest matches against); auto: curves with localization:=locest, else grid'),
         declare('wall_collision_downsample', '2', 'NxN pooling of the wall collision boxes (the lidar sees the full-resolution mesh)'),
         declare('obstacles', '', 'yaml of obstacles (cylinder: diameter, box: size), see config/obstacles_example.yaml'),
+        declare('detect', 'true', 'start the team obstacle_node; MPPI only sees what it detects (/obstacles/poses)'),
+        declare('detect_margin', '0.30', '[m] obstacle_node margin: points closer than this to a track boundary curve are taken as wall'),
+        declare('detect_confirm', '3', 'obstacle_node confirm: scans before a cluster counts as an obstacle'),
         declare('obstacle_diameter', '0.30', '[m] diameter of cylinders added with the RViz Publish Point tool; ros2 param set /sim_obstacles diameter changes it'),
         declare('obstacle_height', '0.50', '[m] height of those cylinders; the lidar plane is 0.14 m above the ground'),
         declare('gzgui', 'false', 'Gazebo GUI; together with RViz it lowers the real-time factor a lot'),

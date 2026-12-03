@@ -40,7 +40,7 @@ def main():
     ap.add_argument('--map', default='map_1127_1959')
     ap.add_argument('--controller', choices=('mppi', 'ff', 'none'), default='mppi')
     ap.add_argument('--ctrl-arg', action='append', default=[], metavar='KEY:=VALUE')
-    ap.add_argument('--detect', action='store_true', help='run the team obstacle_node (needs the emulator or locest)')
+    ap.add_argument('--detect', action='store_true', help='bringup detect:=true, the team obstacle_node (needs the emulator or locest)')
     ap.add_argument('--laps', type=int, default=0)
     ap.add_argument('--duration-sim', type=float, default=0.0)
     ap.add_argument('--obstacles', default='')
@@ -52,7 +52,9 @@ def main():
     ap.add_argument('--timeout', type=float, default=900.0, help='wall s, hard limit')
     args = ap.parse_args(argv)
 
-    launch = [f'map:={args.map}', *launch_extra]
+    if any(a.startswith('detect:=') for a in launch_extra):
+        ap.error('use --detect instead of the detect launch argument')
+    launch = [f'map:={args.map}', f'detect:={str(args.detect).lower()}', *launch_extra]
     if args.obstacles:
         launch.append(f'obstacles:={os.path.abspath(args.obstacles)}')
     if args.start_s is not None:
@@ -64,14 +66,11 @@ def main():
     died, before = [], ''
     with sim_common.Processes(partition) as processes:
         processes.start(['ros2', 'launch', 'unicorn_gz_bringup', 'bringup.launch.py', *launch], out + '.sim.log', env)
-        if os.path.exists(out + '.json'):
-            os.remove(out + '.json')
+        for stale in ('.json', '.detect.log'):
+            if os.path.exists(out + stale):
+                os.remove(out + stale)
         time.sleep(args.settle)
         wait_ready(env, args.start_timeout)
-        if args.detect:
-            root = os.path.join(os.environ['UNICORN_WS'], 'maps')
-            processes.start(['ros2', 'run', 'locest_ros', 'obstacle_node', '--ros-args', '-p', f'map:={args.map}',
-                             '-p', f'maps_root:={root}', '-p', 'use_sim_time:=true'], out + '.detect.log', env)
         if args.controller != 'none':
             processes.start(controller_command(args.controller, args.map, args.ctrl_arg), out + '.ctrl.log', env)
         recorder = ['ros2', 'run', 'unicorn_gz_bringup', 'run_recorder.py', '--map', args.map, '--out', out + '.json',
@@ -89,6 +88,8 @@ def main():
             before = log.read().split('signal_handler(SIGINT')[0]
         died = re.findall(r'\[ERROR\] \[([\w.-]+)\]: process has died', before)
 
+    if args.detect and not detector_log(out):
+        sys.stderr.write(f'--detect: obstacle_node did not run, see {out}.sim.log\n')
     if not os.path.exists(out + '.json'):
         raise SystemExit(f'no result; see {out}.sim.log (died: {died})')
     with open(out + '.json') as handle:
@@ -102,6 +103,15 @@ def main():
     with open(out + '.json', 'w') as handle:
         json.dump(data, handle, indent=1)
     print(one_line(os.path.basename(out), data))
+
+
+def detector_log(out):
+    """Copy the obstacle_node lines of the simulator log to <out>.detect.log; returns their number."""
+    with open(out + '.sim.log') as log:
+        lines = [line for line in log if line.startswith('[obstacle_node-')]
+    with open(out + '.detect.log', 'w') as handle:
+        handle.writelines(lines)
+    return len(lines)
 
 
 def wait_ready(env, timeout):
