@@ -34,7 +34,7 @@ Commands go to `/drive`, exactly as on the car; any controller that publishes th
 | `obstacle_diameter`, `obstacle_height` | 0.30, 0.50 | [m] Cylinders added with the RViz Publish Point tool; see [Obstacles](#obstacles). |
 | `command_delay` | 0.01 | [s] Link delay behind the `cmd_gate` tick (gate hold about 10 ms + 10 ms = MPPI `apply_delay` 0.02). |
 | `perturbation`, `mu_scale`, `mass_scale`, ... | | Model perturbations (`config/perturbations/`), applied when the model is generated. |
-| `walls` | `grid` | Walls of the generated world: `grid` from the map image, `curves` from the locest curve map `maps/<map>/locest/curves.npz` (the surfaces locest matches the scan against). |
+| `walls` | `auto` | Walls of the generated world: `grid` from the map image, `curves` from the locest curve map `maps/<map>/locest/curves.npz` (the surfaces locest matches the scan against); `auto` is `curves` with `localization:=locest` and `grid` otherwise. The two differ by 3.5 cm on average (up to 13 cm); with the real locest, `grid` walls give a lateral RMS error of about 20 cm and `curves` walls 1.6 cm. |
 | `world` | `auto` | Generated from the map and cached in `~/.cache/unicorn_gz`; or the path of an sdf (the flat `sensors_1ms.sdf`). |
 | `rviz`, `gzgui` | false | RViz with `rviz/sim.rviz`; Gazebo client. **Gazebo GUI and RViz together lower the real-time factor a lot on the laptop.** |
 

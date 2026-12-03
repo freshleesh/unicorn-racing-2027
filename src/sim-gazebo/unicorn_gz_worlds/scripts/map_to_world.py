@@ -52,18 +52,17 @@ def load_occupancy(map_yaml_path, downsample=1):
     return occ, resolution, (float(origin[0]), float(origin[1])), map_dir, meta
 
 
-def occupancy_from_curves(curves_npz, map_yaml_path, resolution=0.01, thickness=0.15):
+def occupancy_from_curves(curves_npz, resolution=0.025, thickness=0.15):
     """Walls from the locest curve map (closed free-region boundaries): free between the outer and inner curve, wall band of `thickness` outside it."""
-    _, grid_res, origin_xy, _, meta = load_occupancy(map_yaml_path, 1)
-    with open(map_yaml_path) as f:
-        image = cv2.imread(os.path.join(os.path.dirname(os.path.abspath(map_yaml_path)), yaml.safe_load(f)['image']),
-                           cv2.IMREAD_UNCHANGED)
-    height, width = image.shape[:2]
-    scale = int(round(grid_res / resolution))
-    free = np.zeros((height * scale, width * scale), np.uint8)
     data = np.load(curves_npz, allow_pickle=True)
     curves = [data[k] for k in sorted(k for k in data.files if k.startswith('c'))]
-    to_px = lambda c: np.round((c - np.array(origin_xy)) / resolution).astype(np.int32)  # noqa: E731
+    margin = thickness + 2 * resolution
+    lower = np.floor((np.min([c.min(axis=0) for c in curves], axis=0) - margin) / resolution) * resolution
+    upper = np.max([c.max(axis=0) for c in curves], axis=0) + margin
+    origin_xy = (float(lower[0]), float(lower[1]))
+    width, height = np.ceil((upper - lower) / resolution).astype(int)
+    free = np.zeros((height, width), np.uint8)
+    to_px = lambda c: np.round((c - lower) / resolution).astype(np.int32)  # noqa: E731
     outer = max(curves, key=lambda c: np.ptp(c[:, 0]) * np.ptp(c[:, 1]))
     cv2.fillPoly(free, [to_px(outer)], 255)
     for curve in curves:
@@ -158,16 +157,17 @@ def walls_to_sdf_model(mesh_path, boxes, resolution, origin_xy, wall_height, mod
 
 def generate(map_yaml_path, base_world_path, wall_height, downsample, mesh_path, curves=''):
     if curves:
-        occ, resolution, origin_xy = occupancy_from_curves(curves, map_yaml_path)
+        occ, resolution, origin_xy = occupancy_from_curves(curves)
     else:
         occ, resolution, origin_xy, _, _ = load_occupancy(map_yaml_path, 1)
     visual_boxes = build_boxes(occ)
     write_stl(mesh_path, visual_boxes, resolution, origin_xy, wall_height)
 
     if curves:
-        h, w = occ.shape[0] // 2 * 2, occ.shape[1] // 2 * 2
-        c_occ = np.where((occ[:h, :w].reshape(h // 2, 2, w // 2, 2) == 100).any(axis=(1, 3)), 100, 0).astype(np.int8)
-        c_res = resolution * 2
+        pool = downsample
+        h, w = occ.shape[0] // pool * pool, occ.shape[1] // pool * pool
+        c_occ = np.where((occ[:h, :w].reshape(h // pool, pool, w // pool, pool) == 100).any(axis=(1, 3)), 100, 0).astype(np.int8)
+        c_res = resolution * pool
     else:
         c_occ, c_res, _, _, _ = load_occupancy(map_yaml_path, downsample)
     collision_boxes = build_boxes(c_occ)
@@ -183,7 +183,7 @@ def generate(map_yaml_path, base_world_path, wall_height, downsample, mesh_path,
 
 
 def cache_path(map_yaml_path, base_world_path, wall_height, downsample=1, curves=''):
-    key = f'{os.path.abspath(map_yaml_path)}|{os.path.abspath(base_world_path)}|{wall_height}|ds{downsample}|mesh1|curves:{curves}'
+    key = f'{os.path.abspath(map_yaml_path)}|{os.path.abspath(base_world_path)}|{wall_height}|ds{downsample}|mesh1|curves2:{curves}'
     h = hashlib.sha1(key.encode()).hexdigest()[:16]
     map_name = os.path.splitext(os.path.basename(map_yaml_path))[0]
     cache_dir = os.path.expanduser('~/.cache/unicorn_gz/worlds')
