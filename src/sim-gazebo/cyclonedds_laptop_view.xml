@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Laptop side of the remote view when the team laptop config does not fit the current network; set through laptop_view.sh.
+     The peer lets discovery work when the access point drops multicast. -->
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain id="any">
+    <General>
+      <Interfaces><NetworkInterface name="${UNICORN_LAPTOP_IF}" multicast="true"/></Interfaces>
+      <AllowMulticast>spdp</AllowMulticast>
+    </General>
+    <Discovery>
+      <ParticipantIndex>auto</ParticipantIndex>
+      <MaxAutoParticipantIndex>50</MaxAutoParticipantIndex>
+      <Peers><Peer address="${UNICORN_NUC_IP}"/></Peers>
+    </Discovery>
+  </Domain>
+</CycloneDDS>

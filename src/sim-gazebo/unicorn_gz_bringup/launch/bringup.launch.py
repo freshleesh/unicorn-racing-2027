@@ -40,6 +40,17 @@ def _gz_env():
     return {'LD_PRELOAD': found[0]} if found else {}
 
 
+def _remote_view(ws):
+    """The team bridge, unchanged, from the simulator domain 67 to domain 68 on WiFi; only this process gets the WiFi DDS config."""
+    domain = os.environ.get('ROS_DOMAIN_ID')
+    if domain != '67':
+        raise RuntimeError(f'remote_view needs the simulator domain: source src/sim-gazebo/sim_env.sh (ROS_DOMAIN_ID={domain})')
+    config = os.path.join(ws, 'src', 'sim-gazebo', 'cyclonedds_sim_remote.xml')
+    return ExecuteProcess(
+        cmd=[sys.executable, os.path.join(ws, 'tools', 'unicorn_bridge.py'), '--car', '67', '--wifi', '68'],
+        additional_env={'CYCLONEDDS_URI': f'file://{config}'}, name='sim_remote_bridge', output='screen')
+
+
 def _setup(context):
     arg = lambda name: LaunchConfiguration(name).perform(context)  # noqa: E731
     flag = lambda name: arg(name).lower() in ('1', 'true')  # noqa: E731
@@ -129,6 +140,8 @@ def _setup(context):
     nodes.append(Node(package='unicorn_gz_bringup', executable='sim_obstacles.py', name='sim_obstacles', output='screen',
                       parameters=[{'world': world_name, 'map': name, 'obstacles_yaml': arg('obstacles'),
                                    'diameter': float(arg('obstacle_diameter')), 'height': float(arg('obstacle_height'))}]))
+    if flag('remote_view'):
+        nodes.append(_remote_view(ws))
     if flag('rviz'):
         nodes.append(ExecuteProcess(
             cmd=['rviz2', '-d', os.path.join(get_package_share_directory('unicorn_gz_bringup'), 'rviz', 'sim.rviz')],
@@ -148,6 +161,7 @@ def generate_launch_description():
         declare('obstacle_height', '0.50', '[m] height of those cylinders; the lidar plane is 0.14 m above the ground'),
         declare('gzgui', 'false', 'Gazebo GUI; together with RViz it lowers the real-time factor a lot'),
         declare('rviz', 'false', 'start RViz with rviz/sim.rviz'),
+        declare('remote_view', 'false', 'relay the simulator topics to domain 68 on WiFi for RViz on a laptop (see laptop_view.sh)'),
         declare('vehicle', 'SIM', 'folder under src/unicorn-mppi/config: the simulated car'),
         declare('surface', 'default', 'tyre file tires/<surface>.yaml'),
         declare('localization', 'emulator', 'emulator: error model on /locest/odometry | locest: the real locest | none'),

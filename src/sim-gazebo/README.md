@@ -34,6 +34,7 @@ Commands go to `/drive`, exactly as on the car; any controller that publishes th
 | `obstacle_diameter`, `obstacle_height` | 0.30, 0.50 | [m] Cylinders added with the RViz Publish Point tool; see [Obstacles](#obstacles). |
 | `command_delay` | 0.01 | [s] Link delay behind the `cmd_gate` tick (gate hold about 10 ms + 10 ms = MPPI `apply_delay` 0.02). |
 | `perturbation`, `mu_scale`, `mass_scale`, ... | | Model perturbations (`config/perturbations/`), applied when the model is generated. |
+| `remote_view` | `false` | Relay the sim topics to domain 68 on WiFi, see Remote viewing. |
 | `walls` | `auto` | Walls of the generated world: `grid` from the map image, `curves` from the locest curve map `maps/<map>/locest/curves.npz` (the surfaces locest matches the scan against); `auto` is `curves` with `localization:=locest` and `grid` otherwise. The two differ by 3.5 cm on average (up to 13 cm); with the real locest, `grid` walls give a lateral RMS error of about 20 cm and `curves` walls 1.6 cm. |
 | `world` | `auto` | Generated from the map and cached in `~/.cache/unicorn_gz`; or the path of an sdf (the flat `sensors_1ms.sdf`). |
 | `rviz`, `gzgui` | false | RViz with `rviz/sim.rviz`; Gazebo client. **Gazebo GUI and RViz together lower the real-time factor a lot on the laptop.** |
@@ -43,7 +44,7 @@ Gazebo's `gz` launcher needs the conda `libprotobuf` preloaded, otherwise it cra
 ## RViz
 
 ```bash
-source unicorn.local.sh && source src/sim-gazebo/sim_env.sh     # the same two lines in every terminal that talks to the simulator
+source unicorn.sh && source src/sim-gazebo/sim_env.sh           # the same two lines in every terminal that talks to the simulator
 rviz2 -d src/sim-gazebo/unicorn_gz_bringup/rviz/sim.rviz
 ```
 
@@ -83,6 +84,52 @@ If a run was killed hard (`kill -9`, closed terminal), leftover nodes cause "nod
 src/sim-gazebo/sim_kill.sh --dry-run    # list: every ROS or gz process on domain 67 (shells and rviz2 are kept)
 src/sim-gazebo/sim_kill.sh              # stop them (--rviz includes rviz2)
 ```
+
+## Remote viewing
+
+Run the simulator on one machine and RViz on a laptop, with the same split as on the car:
+
+```
+sim machine: sim nodes (domain 67, lo only) -> tools/unicorn_bridge.py -> domain 68 (WiFi) -> laptop: rviz2, ros2 CLI
+```
+
+The sim nodes and Gazebo stay on loopback. Only the bridge process, the unmodified team script started with `--car 67 --wifi 68`, gets `cyclonedds_sim_remote.xml` and touches WiFi. The domains 14 and 15 of the car are not involved.
+
+Sim machine (both machines need this branch built, so that the `unicorn_mppi_msgs` types exist):
+
+```bash
+source unicorn.sh && source src/sim-gazebo/sim_env.sh
+ros2 launch unicorn_gz_bringup bringup.launch.py map:=map_1127_1959 remote_view:=true
+# second terminal, same two source lines
+ros2 launch unicorn_mppi mppi.launch.py map:=map_1127_1959 vehicle:=SIM use_sim_time:=true
+```
+
+`run_scenario.py ... -- remote_view:=true` works too. Ctrl-C of the launch and `sim_kill.sh` stop the bridge.
+
+Laptop:
+
+```bash
+source src/sim-gazebo/laptop_view.sh                                  # team laptop/cyclonedds_laptop.xml
+UNICORN_NUC_IP=<sim machine IP> source src/sim-gazebo/laptop_view.sh  # when that file does not fit the network
+sim_rviz                                                              # rviz2 -d .../sim.rviz with use_sim_time
+```
+
+| Variable | Where | Meaning |
+|---|---|---|
+| `UNICORN_SIM_WIFI_IF` | sim machine | WiFi interface of the bridge, default `wlo1`. The bridge does not start if it is missing. |
+| `UNICORN_NUC_IP` | laptop | Address of the sim machine; selects `cyclonedds_laptop_view.xml`, which uses it as a unicast peer. |
+| `UNICORN_LAPTOP_IF` | laptop | Interface to use with it, default the route to `UNICORN_NUC_IP`. |
+| `UNICORN_ENV` | laptop | Conda environment, default `unicorn27`. |
+
+What works from the laptop: all sim topics, 2D Pose Estimate, Publish Point, `ros2 param` and `ros2 service call`.
+
+- A topic is relayed only while something on domain 68 subscribes to it, so `ros2 topic list` on the laptop does not show the others. `ros2 node list` shows all sim nodes.
+- The bridge creates a relay up to about a second after an endpoint appears. RViz tools are not affected; a one-shot `ros2 topic pub` right at start-up can be.
+- A service or parameter call that the sim does not answer within 3 s returns an empty response, not an error. Check the bridge lines in the bringup output.
+- The sim machine needs `net.core.rmem_max` and `net.core.wmem_max` of at least 26214400, as on the car.
+- On shutdown the team bridge prints `terminate called without an active exception` and exits with an abort. Nothing is left running.
+- Do not run the car stack on the sim machine at the same time: the simulator takes the CPU the car software needs.
+- Nothing is shown: check that the laptop printed no interface warning, that both machines are on the same network, the bridge status line (`car->wifi N topics`, `dropped`) in the bringup output, and run `ros2 daemon stop` on the laptop after changing the settings.
 
 ## Parameters you will change
 

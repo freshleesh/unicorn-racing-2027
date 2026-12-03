@@ -23,7 +23,7 @@ install(DIRECTORY rviz/ DESTINATION share/${PROJECT_NAME}/rviz)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
-  foreach(t eval_geometry localization_model localization_acceptance vehicle_models sim_obstacles)
+  foreach(t eval_geometry localization_model localization_acceptance vehicle_models sim_obstacles remote_view)
     ament_add_pytest_test(${t} test/test_${t}.py
       APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts
       ENV PYTEST_DISABLE_PLUGIN_AUTOLOAD=1

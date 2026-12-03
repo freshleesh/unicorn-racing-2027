@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stop every simulator process of this user: ROS nodes, ros2 commands and gz sim running with ROS_DOMAIN_ID=67 (the
+# Stop every simulator process of this user: ROS nodes, ros2 commands, gz sim and the remote-view bridge running with ROS_DOMAIN_ID=67 (the
 # simulator domain, see sim_env.sh), i.e. bringup, the controllers and the runners. Shells, rviz2 and this script's ancestors are kept. Usage: sim_kill.sh [--dry-run] [--rviz]
 domain=67
 dry=0
@@ -28,7 +28,7 @@ for dir in /proc/[0-9]*; do
   name=$(cut -d' ' -f1 < "$dir/comm" 2>/dev/null)
   case "$name" in bash|zsh|sh|fish|tmux*|screen|sshd|login|su|sudo) continue ;; esac
   cmd=$(tr '\0' ' ' < "$dir/cmdline" 2>/dev/null)
-  case "$cmd" in *--ros-args*|*"gz sim"*|*"ros2 "*|*unicorn_gz_bringup*|*unicorn_mppi*|*unicorn_identification*) ;; *) continue ;; esac
+  case "$cmd" in *--ros-args*|*"gz sim"*|*"ros2 "*|*unicorn_gz_bringup*|*unicorn_mppi*|*unicorn_identification*|*"unicorn_bridge.py --car 67 "*) ;; *) continue ;; esac
   [ "$rviz" = 0 ] && [ "$name" = rviz2 ] && continue
   targets+=("$pid")
 done
