@@ -13,7 +13,7 @@ ros2 launch unicorn_mppi mppi.launch.py map:=map_1127_1959 vehicle:=CAR speed_sc
 | `speed_scale` | 0.3 | Factor on the raceline speed. |
 | `apply_delay` | 0.02 | [s] From the MPPI cycle to the command acting on the car. It includes the `cmd_gate` tick (about half of `gate_period`, 20 ms) plus the VESC link. |
 | `state_source` | `estimate` | `estimate` starts the state estimator; `truth` reads `/sim/odom_truth` (simulator only). |
-| `use_obstacles`, `obstacle_topic` | true, `/obstacles/poses` | Static obstacles as circles of `obstacle_radius`. |
+| `use_obstacles`, `obstacle_topic` | true, `/obstacles/poses` | Static obstacles as circles of `obstacle_radius` (0.15 m in `mppi.yaml`): the topic carries centres only, so the real size is not known to MPPI. |
 | `friction` | false | Also run the friction estimator and use its scales. |
 | `candidates` | false | Publish about 50 sampled trajectories on `/mppi/candidates` at most 10 Hz, colored by weight; the braking and fallback candidates are marked. |
 | `use_sim_time` | false | |

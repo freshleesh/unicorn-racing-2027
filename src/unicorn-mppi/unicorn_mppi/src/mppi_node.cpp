@@ -206,6 +206,9 @@ private:
       } else if (name == "candidate_rate") {
         candidate_rate_ = value;
       } else if (um::setParameter(config_, name, value)) {
+        if (name == "reference_speed_scale") {
+          base_speed_scale_ = value / std::sqrt(std::min(grip_, 1.0));
+        }
         if (driver_) {driver_->mppi().config() = config_;}
       }
     }
