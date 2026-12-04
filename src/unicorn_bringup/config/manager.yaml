@@ -18,7 +18,7 @@ profiles:
     label: "Localization (locest 2D, curve map + submap)"
     # the localization (the cell-map profile locest_cells was removed 2026-12-02). Map = the track-boundary curves
     # maps/<map>/locest/curves.npz; estimate = lidar odometry on a 5 s local map (submap arg), matched to the curves at every scan
-    # (submap length: slider in the RViz System panel, est.two_sub_T). Publishes /locest/odometry + TF map -> base_link.
+    # (submap length: slider in the RViz System panel, est.two_sub_T). Publishes /car_state/odom + TF map -> base_link.
     # Start: keep the car still ~1 s, then RViz "2D Pose Estimate". Curves shown in RViz on /locest/curves.
     cmd: "ros2 launch locest_ros locest.launch.py map:={map} source:=curve submap:={submap} child_frame:=base_link"
     detect: ["source:=curve"]          # the simple profile has estimator:=simple and no source:=curve
@@ -53,7 +53,7 @@ profiles:
       - {name: confirm, type: int, default: "3"}                            # scans before a cluster counts as an obstacle
   ff_locest:
     label: "Controller (ff, raceline) on locest"
-    # same controller, pose from /locest/odometry (locest_curve or locest_simple must run).
+    # same controller, pose from /car_state/odom (locest_curve or locest_simple must run).
     # Start locest first: car still ~1 s, then RViz "2D Pose Estimate". Live: ros2 param set /ff_controller ...
     cmd: "ros2 launch unicorn_control ff_locest.launch.py map:={map} speed_scale:={speed_scale}"
     detect: [ff_locest.launch.py]
@@ -80,5 +80,5 @@ topics:
   - {topic: /microstrain/imu/data, label: "MicroStrain IMU", hz: 100, group: sensors}
   - {topic: /vesc/sensors/core, label: "VESC", hz: 50, group: sensors}
   - {topic: /vesc/ackermann_cmd, label: "cmd_gate out", hz: 50, group: sensors}
-  - {topic: /locest/odometry, label: "locest odom", hz: 0, group: slam}
+  - {topic: /car_state/odom, label: "locest odom", hz: 0, group: slam}
   # /tf not counted: counting it cost the manager CPU while racing (2026-11-21)

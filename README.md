@@ -29,7 +29,7 @@ Launch args: `use_vesc`, `use_gl5`, `use_mid360`, `use_microstrain` (all default
 
 | Topic | Type | What |
 |---|---|---|
-| `/locest/odometry` (+ TF `map -> base_link`) | nav_msgs/Odometry | car pose in the raceline `map` frame (~100 Hz), speed from lidar odometry |
+| `/car_state/odom` (+ TF `map -> base_link`) | nav_msgs/Odometry | car pose in the raceline `map` frame (~100 Hz), speed from lidar odometry |
 | `/obstacles/tracks` | std_msgs/Float32MultiArray | obstacles on the track, rows `[id, x, y, vx, vy, radius, hits, missed]` |
 | `/locest/submap`, `/locest/path_current`, `/locest/path_previous`, `/obstacles/markers` | | RViz / debug |
 
