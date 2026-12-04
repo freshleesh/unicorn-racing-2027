@@ -1,5 +1,12 @@
 # unicorn_ws
 
+> **Moved (2026-12-04):** locest (`src/slam/locest_ros`), ff_controller (`src/unicorn_control`), `tools/`, `laptop/{loc_data,ctrl_id,sim}`
+> and `maps/` now live in [freshleesh/ur-racestack](https://github.com/freshleesh/ur-racestack/tree/nuc14) under `team/`
+> (branch `nuc14`, history kept), where they run as blocks of the racestack + ur-pit stack on the nuc14 car. New work on
+> them happens there. This repository keeps the old stack (bringup, vendored drivers, RViz panels) and other branches
+> such as `mppi-stack`.
+
+
 UNICORN autonomous racing stack (ROS 2 Jazzy, RoboStack conda env `unicorn`) on nuc4.
 The previous workspace is kept in `~/unicorn_ws_backup`.
 
