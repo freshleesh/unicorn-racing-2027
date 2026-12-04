@@ -48,7 +48,8 @@ transforms:
 # 2026-11-27 21:40 GL-5 is 13 cm IN FRONT OF base_link (user), x = 0.130. (21:10 entry x 0.400 was a misreading:
 #   rec_1127_2115/2124 showed course-heading = -0.32*kappa, i.e. locest base_link ~0.27-0.32 m behind the rear axle.)
 # 2026-11-27 21:45 GL-5 yaw -0.0164 -> +0.0150 (+1.8 deg): rec_1127_2130 course - locest heading = -1.80 deg constant (fit with kappa, a_y)
-  gl5_laser:   {x: 0.130, y: 0.000,  z: 0.140, roll: 0.0,    pitch: 0.0,     yaw: 0.0150}
+# 2026-12-04 GL-5 at x 0.270 from base_link (user; was 0.130). Yaw kept.
+  gl5_laser:   {x: 0.270, y: 0.000,  z: 0.140, roll: 0.0,    pitch: 0.0,     yaw: 0.0150}
   livox_frame: {x: 0.189, y: 0.005,  z: 0.173, roll: 0.0077, pitch: 0.0040,  yaw: -0.0150}
 # IMU remount 2026-11-27 (MicroStrain turned 90 deg in pitch): from bag rec_1127_1959 (still 1 s + 65 s drive)
 #   imu +y = up (gravity 9.80 on y; gyro_y = VESC gyro z, corr 0.999, gain 1.00), imu -x = forward (corr with
@@ -57,5 +58,9 @@ transforms:
 #   Old (upside down) mount: roll 3.1201, pitch 0.0134, yaw 3.0816. Position not re-measured.
 # 2026-11-27 21:10 IMU turned 180 deg in roll (user): R_new = Rx(180) R_old -> imu +y = DOWN, imu -z = left.
 #   was roll 1.5728, pitch 0.0051, yaw 3.1416. Position kept (x 0.270) - if the IMU sits on the GL-5 it moved too.
-  imu_link:    {x: 0.270, y: 0.000,  z: 0.180, roll: -1.5688, pitch: -0.0051, yaw: 3.1416}
+# 2026-12-04 MicroStrain remounted at the GL-5's position (user), imu +y = up again: bag sensor_check__dec_4 (still 0-2 s and
+#   24-28 s, driving 2-24 s up to 2 m/s). Gravity -> roll/pitch; horizontal acceleration vs wheel dv/dt (corr 0.76) and
+#   v*yaw rate (corr 0.88) -> yaw. Yaw axis checked against scan-to-scan rotation (same sign on every turn, |gyro| 0.95-1.14x).
+#   base x = imu -x, base y = imu +z, base z = imu +y (about 3 deg tilt). Was roll -1.5688, pitch -0.0051, yaw 3.1416 at x 0.270 z 0.180.
+  imu_link:    {x: 0.270, y: 0.000,  z: 0.140, roll: 1.5157, pitch: -0.0610, yaw: 3.1081}
   vesc_imu:    {x: 0.0,   y: 0.0,    z: 0.0,   roll: 0.0166, pitch: -0.0143, yaw: 1.5748}
