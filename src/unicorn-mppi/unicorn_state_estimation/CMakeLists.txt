@@ -11,7 +11,8 @@ find_package(ament_cmake REQUIRED)
 find_package(vehicle_dynamics REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(yaml-cpp REQUIRED)
-foreach(dep rclcpp rosbag2_cpp std_msgs nav_msgs geometry_msgs sensor_msgs ackermann_msgs vesc_msgs)
+foreach(dep rclcpp rosbag2_cpp std_msgs nav_msgs geometry_msgs sensor_msgs ackermann_msgs vesc_msgs
+    tf2 tf2_msgs)
   find_package(${dep} REQUIRED)
 endforeach()
 
@@ -21,7 +22,8 @@ target_compile_features(${PROJECT_NAME}_core PUBLIC cxx_std_17)
 target_include_directories(${PROJECT_NAME}_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include/${PROJECT_NAME}>)
-target_link_libraries(${PROJECT_NAME}_core PUBLIC vehicle_dynamics::vehicle_dynamics Eigen3::Eigen)
+target_link_libraries(${PROJECT_NAME}_core PUBLIC vehicle_dynamics::vehicle_dynamics Eigen3::Eigen
+  tf2::tf2 ${tf2_msgs_TARGETS})
 target_compile_options(${PROJECT_NAME}_core PRIVATE -Wall -Wextra -Wpedantic)
 
 add_library(${PROJECT_NAME}_adapters STATIC src/adapters.cpp)
@@ -38,7 +40,7 @@ install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
 install(TARGETS ${PROJECT_NAME}_core EXPORT export_${PROJECT_NAME} DESTINATION lib)
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
-ament_export_dependencies(vehicle_dynamics Eigen3)
+ament_export_dependencies(vehicle_dynamics Eigen3 tf2 tf2_msgs)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

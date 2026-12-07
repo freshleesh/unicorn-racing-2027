@@ -1,6 +1,7 @@
 #include "adapters.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -68,7 +69,15 @@ Adapters::Adapters(rclcpp::Node & node, Sink sink)
   s.vehicle = car.v;
   s.tyre = car.t;
   actuator_ = car.a;
-  const std::string mounting = vd::teamConfigDir() + "/sensors_tf.yaml";
+  const std::string source = text("mount.source", "file");
+  if (source != "file" && source != "tf") {
+    throw std::runtime_error("mount.source: " + source + " (file | tf)");
+  }
+  mount_from_tf_ = source == "tf";
+  base_frame_ = text("mount.base_frame", "base_link");
+  tf_topic_ = text("mount.tf_topic", "/tf_static");
+  const std::string mounting =
+    mount_from_tf_ ? tf_topic_ : vd::teamConfigDir() + "/sensors_tf.yaml";
   RCLCPP_INFO(logger_, "vehicle '%s' (%s), transforms '%s'", vehicle_name.c_str(), car.dir.c_str(),
     mounting.c_str());
 
@@ -77,23 +86,12 @@ Adapters::Adapters(rclcpp::Node & node, Sink sink)
   accel_scale_ = d("imu.accel_scale", 1.0);
   accel_noise_std_ = d("imu.accel_noise_std", 0.1);
   s.gyro_std = d("imu.gyro_std", s.gyro_std);
-  const std::string imu_frame = text("imu.mount_frame", "imu_link");
-  const vd::Pose3 imu_pose = vd::loadMounting(mounting, imu_frame);
-  const auto rpy = imu_pose.rpy();
-  auto replace = [&d](const std::string & name, double from_tf) {
-      const double given = d(name, std::numeric_limits<double>::quiet_NaN());
-      return std::isnan(given) ? from_tf : given;
-    };
-  s.imu_x = replace("imu.mount.x", imu_pose.p[0] - s.vehicle.lr);
-  s.imu_y = replace("imu.mount.y", imu_pose.p[1]);
-  imu_z_ = replace("imu.mount.z", imu_pose.p[2] - s.vehicle.h);
-  const double roll = replace("imu.mount.roll", rpy[0]);
-  const double pitch = replace("imu.mount.pitch", rpy[1]);
-  const double yaw = replace("imu.mount.yaw", rpy[2]);
-  R_ = mountRotation(roll, pitch, yaw);
-  RCLCPP_INFO(
-    logger_, "IMU '%s' from the CoG: x %+.4f y %+.4f z %+.4f m, rpy %+.4f %+.4f %+.4f rad",
-    imu_frame.c_str(), s.imu_x, s.imu_y, imu_z_, roll, pitch, yaw);
+  imu_frame_ = text("imu.mount_frame", "imu_link");
+  const char * parts[6] = {"x", "y", "z", "roll", "pitch", "yaw"};
+  for (int i = 0; i < 6; ++i) {
+    replaced_[i] = d(
+      std::string("imu.mount.") + parts[i], std::numeric_limits<double>::quiet_NaN());
+  }
 
   topics_.pose = text("pose.topic", "/locest/odometry");
   topics_.pose_type = text("pose.type", "odometry");
@@ -101,16 +99,7 @@ Adapters::Adapters(rclcpp::Node & node, Sink sink)
   pose_std_ = {d("pose.std_x", 0.03), d("pose.std_y", 0.03), d("pose.std_yaw", 0.01)};
   use_msg_covariance_ = flag("pose.use_message_covariance", true);
   pose_min_interval_ = d("pose.min_interval", 0.0);
-  const std::string pose_frame = text("pose.reference_frame", "base_link");
-  vd::Pose3 pose_point;
-  if (pose_frame != "base_link") {
-    pose_point = vd::loadMounting(mounting, pose_frame);
-    if (std::fabs(pose_point.p[1]) > 0.005) {
-      throw std::runtime_error(
-              "pose.reference_frame " + pose_frame + " sits off the centre line: unsupported");
-    }
-  }
-  s.pose_offset = pose_point.p[0] - s.vehicle.lr;
+  pose_frame_ = text("pose.reference_frame", "base_link");
   topics_.stamp_filter = text("pose.stamp_filter_topic", "");
   topics_.stamp_filter_type = text("pose.stamp_filter_type", "sensor_msgs/msg/PointCloud2");
   stamp_tolerance_ = d("pose.stamp_filter_tolerance", 2.0e-6);
@@ -154,6 +143,54 @@ Adapters::Adapters(rclcpp::Node & node, Sink sink)
   limits_.max_correction = d("init.max_tilt_correction", limits_.max_correction);
   limits_.min_samples = static_cast<int>(
     node.declare_parameter("init.min_samples", limits_.min_samples));
+
+  if (!mount_from_tf_) {
+    applyMount(
+      vd::loadMounting(mounting, imu_frame_),
+      pose_frame_ == "base_link" ? vd::Pose3{} : vd::loadMounting(mounting, pose_frame_));
+  }
+}
+
+void Adapters::applyMount(
+  const vehicle_dynamics::Pose3 & imu, const vehicle_dynamics::Pose3 & pose_point)
+{
+  Settings & s = settings_;
+  if (std::fabs(pose_point.p[1]) > 0.005) {
+    throw std::runtime_error(
+            "pose.reference_frame " + pose_frame_ + " sits off the centre line: unsupported");
+  }
+  s.pose_offset = pose_point.p[0] - s.vehicle.lr;
+  const auto rpy = imu.rpy();
+  auto pick = [this](int i, double mounted) {
+      return std::isnan(replaced_[i]) ? mounted : replaced_[i];
+    };
+  s.imu_x = pick(0, imu.p[0] - s.vehicle.lr);
+  s.imu_y = pick(1, imu.p[1]);
+  imu_z_ = pick(2, imu.p[2] - s.vehicle.h);
+  const double roll = pick(3, rpy[0]), pitch = pick(4, rpy[1]), yaw = pick(5, rpy[2]);
+  R_ = mountRotation(roll, pitch, yaw);
+  mounted_ = true;
+  RCLCPP_INFO(
+    logger_, "IMU '%s' from the CoG: x %+.4f y %+.4f z %+.4f m, rpy %+.4f %+.4f %+.4f rad",
+    imu_frame_.c_str(), s.imu_x, s.imu_y, imu_z_, roll, pitch, yaw);
+}
+
+void Adapters::onTransforms(const tf2_msgs::msg::TFMessage & m)
+{
+  if (!mount_from_tf_) {return;}
+  transforms_.add(m);
+  const auto imu = transforms_.pose(base_frame_, imu_frame_);
+  std::optional<vehicle_dynamics::Pose3> pose_point{vehicle_dynamics::Pose3{}};
+  if (pose_frame_ != "base_link") {pose_point = transforms_.pose(base_frame_, pose_frame_);}
+  if (!imu || !pose_point) {return;}
+  if (!mounted_) {
+    applyMount(*imu, *pose_point);
+    mounted_pose_ = *imu;
+  } else if (imu->p != mounted_pose_.p || imu->R != mounted_pose_.R) {
+    RCLCPP_WARN(
+      logger_, "%s -> %s changed on %s: restart this node to use the new mount",
+      base_frame_.c_str(), imu_frame_.c_str(), tf_topic_.c_str());
+  }
 }
 
 void Adapters::finishCalibration()
@@ -298,6 +335,11 @@ void Adapters::feed(
       const double s = seconds(t);
       return s > 0.0 ? s : received;
     };
+  if (input == "tf_static") {
+    onTransforms(decode<tf2_msgs::msg::TFMessage>(raw));
+    return;
+  }
+  if (!mounted_) {return;}
   if (input == "imu") {
     onImu(decode<sensor_msgs::msg::Imu>(raw));
   } else if (input == "pose") {
@@ -360,6 +402,22 @@ void Adapters::subscribe(rclcpp::Node & node)
   const std::string pose_type = topics_.pose_type == "odometry" ? "nav_msgs/msg/Odometry" :
     topics_.pose_type == "pose_with_covariance" ? "geometry_msgs/msg/PoseWithCovarianceStamped" :
     "geometry_msgs/msg/PoseStamped";
+  if (mount_from_tf_) {
+    subscriptions_.push_back(
+      node.create_subscription<tf2_msgs::msg::TFMessage>(
+        tf_topic_, rclcpp::QoS(100).reliable().transient_local(),
+        [this](tf2_msgs::msg::TFMessage::ConstSharedPtr m) {onTransforms(*m);}));
+    waiting_timer_ = node.create_wall_timer(
+      std::chrono::seconds(2), [this]() {
+        if (mounted_) {
+          waiting_timer_->cancel();
+          return;
+        }
+        RCLCPP_WARN(
+          logger_, "waiting for %s %s -> %s: no state until the sensor TF is published",
+          tf_topic_.c_str(), base_frame_.c_str(), imu_frame_.c_str());
+      });
+  }
   add("imu", topics_.imu, "sensor_msgs/msg/Imu");
   add("pose", topics_.pose, pose_type);
   add("stamp_filter", topics_.stamp_filter, topics_.stamp_filter_type);

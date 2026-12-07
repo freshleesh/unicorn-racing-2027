@@ -24,7 +24,6 @@ public:
   : rclcpp::Node("state_estimator")
   {
     adapters_ = std::make_unique<Adapters>(*this, [this](const Measurement & z) {onMeasurement(z);});
-    estimator_ = std::make_unique<Estimator>(adapters_->settings());
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>(
       declare_parameter("output.topic", std::string("/state_estimator/odom")), 20);
     diag_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>(
@@ -35,15 +34,15 @@ public:
     reset_sub_ = create_subscription<std_msgs::msg::Empty>(
       declare_parameter("reset_topic", std::string("/state_estimator/reset")), 5,
       [this](std_msgs::msg::Empty::ConstSharedPtr) {
-        estimator_ = std::make_unique<Estimator>(adapters_->settings());
+        estimator_.reset();
         calibrated_ = false;
         segment_ = 0;
         RCLCPP_INFO(get_logger(), "reset");
       });
     const auto & s = adapters_->settings();
     RCLCPP_INFO(
-      get_logger(), "IMU %s (lever %.3f, %.3f m from the CoG), pose %s [%s]%s, wheel %s%s",
-      adapters_->topics().imu.c_str(), s.imu_x, s.imu_y, adapters_->topics().pose.c_str(),
+      get_logger(), "IMU %s, pose %s [%s]%s, wheel %s%s",
+      adapters_->topics().imu.c_str(), adapters_->topics().pose.c_str(),
       adapters_->topics().pose_type.c_str(),
       adapters_->topics().stamp_filter.empty() ? "" :
       (" filtered by " + adapters_->topics().stamp_filter).c_str(),
@@ -53,6 +52,8 @@ public:
 private:
   void onMeasurement(const Measurement & z)
   {
+    // created here, not in the constructor: a mount from TF arrives later
+    if (!estimator_) {estimator_ = std::make_unique<Estimator>(adapters_->settings());}
     if (!calibrated_ && !adapters_->calibrating()) {
       calibrated_ = true;
       estimator_->setInitialBiases(adapters_->gyroBias(), 0.0, 0.0);

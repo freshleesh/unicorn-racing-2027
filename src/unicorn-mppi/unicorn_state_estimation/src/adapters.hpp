@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <cmath>
 #include <deque>
 #include <functional>
 #include <string>
@@ -10,6 +12,7 @@
 #include <sensor_msgs/msg/imu.hpp>
 
 #include "unicorn_state_estimation/mount.hpp"
+#include "unicorn_state_estimation/tf_mount.hpp"
 #include "unicorn_state_estimation/types.hpp"
 #include "vehicle_dynamics/actuators.hpp"
 
@@ -37,6 +40,8 @@ public:
 
   void subscribe(rclcpp::Node & node);
 
+  /// False with mount.source tf until the transforms arrived; every input is dropped until then.
+  bool mounted() const {return mounted_;}
   bool calibrating() const {return calibrating_;}
   const StaticCalibration & calibration() const {return calibration_;}
   double gyroBias() const {return gyro_bias0_;}
@@ -51,6 +56,8 @@ private:
     double t, x, y, yaw;
     Eigen::Vector3d var;
   };
+  void onTransforms(const tf2_msgs::msg::TFMessage & m);
+  void applyMount(const vehicle_dynamics::Pose3 & imu, const vehicle_dynamics::Pose3 & pose_point);
   void onImu(const sensor_msgs::msg::Imu & m);
   void onPose(const Pose & p);
   void onStamp(double t);
@@ -63,6 +70,13 @@ private:
   Sink sink_;
   Settings settings_;
   Topics topics_;
+
+  bool mounted_{false}, mount_from_tf_{false};
+  std::string base_frame_, imu_frame_, pose_frame_, tf_topic_;
+  std::array<double, 6> replaced_{};            ///< imu.mount.{x,y,z,roll,pitch,yaw}, NaN: keep
+  StaticTransforms transforms_;
+  vehicle_dynamics::Pose3 mounted_pose_;
+  rclcpp::TimerBase::SharedPtr waiting_timer_;
 
   double imu_time_offset_{0.0}, accel_scale_{1.0}, accel_noise_std_{0.1};
   Eigen::Matrix3d R_{Eigen::Matrix3d::Identity()};

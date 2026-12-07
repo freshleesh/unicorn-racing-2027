@@ -59,6 +59,7 @@ int main(int argc, char ** argv)
   adapters = std::make_unique<Adapters>(
     *node, [&](const Measurement & z) {
       all.push_back(z);
+      if (!online) {online = std::make_unique<Estimator>(adapters->settings());}
       if (!seeded) {
         seeded = true;
         online->setInitialBiases(adapters->gyroBias(), 0.0, 0.0);
@@ -72,12 +73,12 @@ int main(int argc, char ** argv)
         row(online_csv, online->settings(), p, adapters->imuNoiseStd(), online->deadReckoning(s.t));
       }
     });
-  online = std::make_unique<Estimator>(adapters->settings());
 
   const Topics & t = adapters->topics();
   std::map<std::string, std::string> inputs{
     {t.imu, "imu"}, {t.pose, "pose"}, {t.wheel, "wheel"}, {t.command, "command"}};
   if (!t.stamp_filter.empty()) {inputs[t.stamp_filter] = "stamp_filter";}
+  if (!adapters->mounted()) {inputs["/tf_static"] = "tf_static";}
   std::map<std::string, size_t> counts;
   rosbag2_cpp::Reader reader;
   reader.open(bag);
@@ -92,6 +93,11 @@ int main(int argc, char ** argv)
   for (const auto & kv : inputs) {
     std::printf("  %-12s %-36s %zu messages\n", kv.second.c_str(), kv.first.c_str(),
       counts[kv.second]);
+  }
+
+  if (!online) {
+    std::fprintf(stderr, "no usable measurements (mount.source tf needs /tf_static in the bag)\n");
+    return 1;
   }
 
   std::vector<PoseRecord> poses;
