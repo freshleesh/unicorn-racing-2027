@@ -9,6 +9,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(vehicle_dynamics REQUIRED)
+find_package(unicorn_state_estimation REQUIRED)
 foreach(dep rclcpp std_msgs nav_msgs sensor_msgs ackermann_msgs yaml-cpp)
   find_package(${dep} REQUIRED)
 endforeach()
@@ -24,7 +25,7 @@ target_link_libraries(${PROJECT_NAME} INTERFACE vehicle_dynamics::vehicle_dynami
 add_executable(friction_estimator_node src/friction_estimator_node.cpp)
 target_link_libraries(friction_estimator_node ${PROJECT_NAME} rclcpp::rclcpp
   ${std_msgs_TARGETS} ${nav_msgs_TARGETS} ${sensor_msgs_TARGETS} ${ackermann_msgs_TARGETS}
-  yaml-cpp::yaml-cpp)
+  yaml-cpp::yaml-cpp unicorn_state_estimation::unicorn_state_estimation_core)
 install(TARGETS friction_estimator_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 

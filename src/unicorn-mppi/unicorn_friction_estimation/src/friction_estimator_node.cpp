@@ -12,8 +12,10 @@
 #include <sensor_msgs/msg/imu.hpp>
 #include <std_msgs/msg/empty.hpp>
 #include <std_msgs/msg/float32_multi_array.hpp>
+#include <std_msgs/msg/string.hpp>
 
 #include "unicorn_friction_estimation/grip_estimator.hpp"
+#include "unicorn_state_estimation/tf_mount.hpp"
 #include "vehicle_dynamics/actuators.hpp"
 #include "vehicle_dynamics/files.hpp"
 
@@ -31,7 +33,37 @@ public:
     vehicle_ = car.v;
     actuator_ = car.a;
     const auto imu_frame = declare_parameter("imu_frame", std::string("imu_link"));
-    mount_ = vd::loadMounting(vd::teamConfigDir() + "/sensors_tf.yaml", imu_frame);
+    const auto source = declare_parameter("mount.source", std::string("file"));
+    const auto base_frame = declare_parameter("mount.base_frame", std::string("base_link"));
+    const auto tf_topic = declare_parameter("mount.tf_topic", std::string("/tf_static"));
+    if (source == "file") {
+      mount_ = vd::loadMounting(vd::teamConfigDir() + "/sensors_tf.yaml", imu_frame);
+      mounted_ = true;
+    } else if (source == "tf") {
+      tf_sub_ = create_subscription<tf2_msgs::msg::TFMessage>(
+        tf_topic, rclcpp::QoS(100).reliable().transient_local(),
+        [this, base_frame, imu_frame](tf2_msgs::msg::TFMessage::ConstSharedPtr m) {
+          if (mounted_) {return;}
+          transforms_.add(*m);
+          const auto pose = transforms_.pose(base_frame, imu_frame);
+          if (pose) {
+            mount_ = *pose;
+            mounted_ = true;
+            RCLCPP_INFO(get_logger(), "IMU mount from /tf_static");
+          }
+        });
+    } else {
+      throw std::runtime_error("mount.source: " + source + " (file | tf)");
+    }
+    // a drive_gate state topic: learn only while it passes the commands the echo shows
+    const auto gate_topic = declare_parameter("gate_state_topic", std::string());
+    if (!gate_topic.empty()) {
+      driving_ = false;
+      gate_sub_ = create_subscription<std_msgs::msg::String>(
+        gate_topic, 10, [this](std_msgs::msg::String::ConstSharedPtr m) {
+          driving_ = m->data.rfind("Autonomous", 0) == 0;
+        });
+    }
     imu_sign_ = declare_parameter("imu_gyro_sign", 1.0);
     filter_tau_ = declare_parameter("filter_tau", 0.05);
     grip_rate_ = declare_parameter("grip_rate_limit", 0.2);
@@ -98,6 +130,11 @@ private:
 
   void onImu(const sensor_msgs::msg::Imu & m)
   {
+    if (!mounted_) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 2000, "waiting for the IMU mount on /tf_static");
+      return;
+    }
     const double t = seconds(m.header.stamp);
     const double dt = t - imu_time_;
     imu_time_ = t;
@@ -161,7 +198,7 @@ private:
         get_logger(), *get_clock(), 5000,
         "no fresh wheel speed: lateral forces only, the grip estimate is biased");
     }
-    estimator_->update(s);
+    if (driving_) {estimator_->update(s);}
   }
 
   void publish()
@@ -191,6 +228,10 @@ private:
   GripEstimator::Config config_;
   std::unique_ptr<GripEstimator> estimator_;
   vd::Pose3 mount_;
+  unicorn_se::StaticTransforms transforms_;
+  bool mounted_{false}, driving_{true};
+  rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr gate_sub_;
   double imu_sign_, filter_tau_, grip_rate_, cornering_rate_, command_delay_;
   double imu_time_{-1.0}, odom_time_{-1.0}, last_sample_{-1.0}, published_at_{-1.0};
   bool have_imu_{false};
