@@ -15,3 +15,10 @@ neither the Frenet conversion nor the opponent tracker.
 
 Limits: one circle per cluster, and MPPI clamps its diameter to `max_size` (0.45 m), so the ends of a long object
 (a board) are not covered. No velocity or prediction.
+
+The map's `size` is twice the farthest point from the cluster centre and read 0.5 to 0.6 m for a 0.3 m box in racestack's simulator.
+Forwarding it is the cautious choice: at one spot on a curve MPPI crept past for about 30 s, and passed normally with `max_size: 0.30`
+(the old stack's circle) set for `mppi` in the overrides file. That setting under-covers objects larger than 0.3 m.
+
+MPPI uses the raceline's `d_left`/`d_right` as the walls, which are 0.1 to 0.4 m tighter than the `map_1127_1959` occupancy map.
+Where an obstacle leaves no passage that can be reached within those bounds, it stops short and waits.

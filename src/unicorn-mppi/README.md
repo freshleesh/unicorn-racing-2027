@@ -10,8 +10,9 @@ Everything here builds and runs without Gazebo. The simulator lives in `src/sim-
 |---|---|
 | `vehicle_dynamics` | Header-only model (tyres, actuators, vehicle files reader `files.hpp`). |
 | `unicorn_mppi_core` | MPPI optimizer, critics, track, latency compensation (parts derived from Nav2, see `THIRD_PARTY.md`). |
-| `unicorn_mppi` | ROS node `mppi_node` and `mppi.launch.py`; publishes `/drive`. |
-| `unicorn_mppi_msgs` | `MppiDiagnostics`, `GtState`. |
+| `unicorn_mppi` | ROS node `mppi_node`; `mppi.launch.py` (publishes `/drive`) and `racestack.launch.py` (ur-racestack). |
+| `unicorn_mppi_msgs` | `MppiDiagnostics`, `GtState`, `ObstacleCircles`. |
+| `unicorn_obstacle_adapter` | racestack's obstacle map to `ObstacleCircles`; empty without `ur_msgs`. |
 | `unicorn_state_estimation` | EKF fusing IMU, wheel speed, commands and delayed localization poses; `/state_estimator/odom`. |
 | `unicorn_friction_estimation` | Online grip and cornering scales, `/friction_estimator/scales`. |
 | `unicorn_identification` | Maneuver runner and offline fit of actuators and tyres. |
@@ -61,6 +62,68 @@ Before MPPI runs on the real car: measure mass, `cg_to_front`, `cg_to_rear` (the
 Localization must meet lateral RMS <= 2.8 cm and p95 <= 5.6 cm and yaw RMS <= 0.39 deg and p95 <= 0.77 deg (`unicorn_state_estimation/tools/localization_acceptance.py`).
 The real drivetrain is 4WD without a centre differential (slipper clutch).
 
+## ur-racestack (nuc14)
+
+MPPI is also the "MPPI (UNICORN)" block in the Controller slot of ur-pit (`cars/nuc14/ur-pit.yaml` of ur-racestack).
+`racestack.launch.py` with `unicorn_mppi/config/racestack.yaml` starts the obstacle adapter, the state estimator and `mppi_node`.
+`build_ours.sh` builds these packages in `unicorn-car:jazzy` from the car's checkout `~/unicorn_2027`, which `ur_pit.sh` mounts read-only at `/unicorn_2027` (`UNICORN_WS`).
+
+| Signal | Old stack | racestack |
+|---|---|---|
+| Command out | `/drive` | `/vesc/high_level/ackermann_cmd` |
+| Command echo | `/vesc/ackermann_cmd` (cmd_gate) | `/vesc/ackermann_cmd` (drive gate; zeros while it blocks) |
+| Localization | `/locest/odometry` | `/car_state/odom` |
+| IMU | `/microstrain/imu/data` | `/imu/data` (`imu_link`) |
+| Wheel speed | `/vesc/sensors/core` (ERPM, team gain) | `/vesc/odom` (m/s, racestack's gain) |
+| Sensor mounts | `sensors_tf.yaml` | the running `/tf_static` |
+| Obstacles | `/obstacles/poses` | `/obstacle_map/obstacles` through the adapter |
+| Gate state | `/cmd_gate/mode` | `/drive_gate/state` (friction estimator only) |
+| Raceline | `$UNICORN_WS/maps/<map>` | `cars/nuc14/maps/<map>` (`maps_root`) |
+
+Steering and speed limits and the wheelbase check still come from this repository's team files (`cmd_gate.yaml`, `vesc.yaml`).
+`speed_max` is the board's `max_auto_speed`; restart the block after changing it.
+
+### Car test procedure
+
+Not run on the car yet.
+
+**Update** (on the car; none of these discards local changes, and `--ff-only` stops instead of merging):
+
+1. `cd ~/racestack/unicorn-rs && git status`. The owner of the uncommitted changes decides what happens to them before the pull.
+2. `git -c fetch.recurseSubmodules=false -c submodule.recurse=false pull --ff-only fork nuc14` (`fork` is `freshleesh/ur-racestack`; the block must be on that branch). Leave pitwall alone.
+3. `bin/ur build` (racestack's nodes, including `obstacle_map`).
+4. `git -C ~/unicorn_2027 pull --ff-only` (branch `mppi-stack`).
+5. `cars/nuc14/build_ours.sh`
+6. `cars/nuc14/ur_pit.sh up` (restarts the board with the new mount; every module stops).
+
+**Check the mounts first**, car level and still: `ros2 run tf2_ros tf2_echo base_link imu_link` must show the mount that is physically on the car
+(after the 2026-12-07 remount: roll 0, pitch 0, yaw 180 deg), and `/imu/data` must read about +9.8 on the axis that points up.
+The estimator uses whatever `/tf_static` says, so a stale static TF gives a wrong state without an error.
+
+**Start on the board:** 2D lidar, VESC, IMU, Static TF; Localization: locest, then Initial Pose; Track & Frenet and Obstacle map (the map needs `/global_waypoints`; without it MPPI sees no obstacles);
+Controller: MPPI (UNICORN), keeping the car still for 2 s; Drive gate.
+
+**On a stand** (wheels free; put the stand on the track, localized, facing the driving direction, or MPPI finds no solution):
+
+1. Transmitter in MANUAL. `/mppi/diagnostics` shows `valid: true` and a small `d`.
+2. Switch to AUTO. The wheels turn forward at once (the command is not ramped; about 0.7 m/s in simulation).
+3. Turn the car about 20 deg left of the track direction: the front wheels steer right, and the reverse for the other side.
+4. Switch to MANUAL, then ESTOP: the computer's command stops reaching the motor each time.
+
+**Low speed on the ground:** `max_auto_speed` 1.0, `mppi_speed_scale` 0.3, empty track first, one person holding the transmitter.
+
+**Stop:** transmitter MANUAL or ESTOP (immediate, independent of the computer); the board's Stop on the Controller block (the gate then sees a stale command and sends zero).
+
+**Topics to watch** (board terminal, or `docker exec -it ur-pit-car bash` after sourcing `/opt/ros/jazzy`, `ros/.msgs/install` and `/work/ur27/install`):
+
+| Topic | Expected |
+|---|---|
+| `/mppi/diagnostics` | 50 Hz, `valid: true`; `reason` names why it brakes (`no_odom`, `stale_odom`, `no_track`, `no_solution`); `solve_ms` below 20 |
+| `/state_estimator/odom` | follows `/car_state/odom`; near-zero speed when still |
+| `/vesc/high_level/ackermann_cmd`, `/vesc/ackermann_cmd` | the second equals the first in AUTO (clipped to `max_auto_speed`), zero otherwise |
+| `/drive_gate/state` | `Autonomous None` in AUTO, otherwise the reason |
+| `/obstacle_map/obstacles`, `/obstacles/circles` | empty on an empty track |
+
 ## Vehicle parameters
 
 One loader reads them: `vehicle_dynamics/files.hpp` in C++, `unicorn_vehicle_params.files` in Python. Files are read from the source tree at
@@ -82,7 +145,7 @@ ros2 run unicorn_vehicle_params vehicle_params check --vehicle SIM
 ros2 run unicorn_vehicle_params vehicle_params set src/unicorn-mppi/config/SIM/tires/default.yaml tire.rear.B 4.25
 ```
 
-`CAR` is unverified; its values are placeholders until measured. The Gazebo model of `CAR` is refused while its inertia is not physical.
+`CAR` is unverified: mass and CoG position come from scales, the yaw inertia is estimated, the CoG height and the actuator values are not measured. The Gazebo model of `CAR` is refused while its inertia is not physical.
 
 ## Identification
 
