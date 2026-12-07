@@ -19,6 +19,7 @@
   <depend>ackermann_msgs</depend>
   <exec_depend>unicorn_state_estimation</exec_depend>
   <exec_depend>unicorn_friction_estimation</exec_depend>
+  <exec_depend>unicorn_obstacle_adapter</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

@@ -1,5 +1,5 @@
-// MPPI controller node: state + raceline + obstacles -> /drive.
-// Stopping on manual, stop or timeout is cmd_gate's job; this node only refuses to command
+// MPPI controller node: state + raceline + obstacles -> /drive (command_topic).
+// Stopping on manual, stop or timeout is the gate's job; this node only refuses to command
 // motion from inputs it cannot use (no or stale state, no raceline, no valid solution).
 #include <algorithm>
 #include <chrono>
@@ -25,6 +25,7 @@
 #include "unicorn_mppi_core/parameters.hpp"
 #include "unicorn_mppi_core/prediction.hpp"
 #include "unicorn_mppi_msgs/msg/mppi_diagnostics.hpp"
+#include "unicorn_mppi_msgs/msg/obstacle_circles.hpp"
 #include "vehicle_dynamics/files.hpp"
 
 namespace unicorn_mppi_ros
@@ -66,7 +67,7 @@ public:
     auto topic = [this](const char * name, const char * fallback) {
         return declare_parameter(name, std::string(fallback));
       };
-    const auto odom = topic("odom_topic", "/state_estimator/odom");
+    odom_topic_ = topic("odom_topic", "/state_estimator/odom");
     const auto wheel = topic("wheel_odom_topic", "/vesc/odom");
     const auto echo = topic("command_echo_topic", "/vesc/ackermann_cmd");
     const auto obstacles = topic("obstacle_topic", "/obstacles/poses");
@@ -84,27 +85,21 @@ public:
     }
 
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
-      odom, 10, [this](nav_msgs::msg::Odometry::ConstSharedPtr m) {odom_ = m;});
+      odom_topic_, 10, [this](nav_msgs::msg::Odometry::ConstSharedPtr m) {odom_ = m;});
     wheel_sub_ = create_subscription<nav_msgs::msg::Odometry>(
       wheel, 10, [this](nav_msgs::msg::Odometry::ConstSharedPtr m) {wheel_ = m;});
     echo_sub_ = create_subscription<ackermann_msgs::msg::AckermannDriveStamped>(
       echo, 10, [this](ackermann_msgs::msg::AckermannDriveStamped::ConstSharedPtr m) {
         onEcho(*m);
       });
-    obstacle_sub_ = create_subscription<geometry_msgs::msg::PoseArray>(
-      obstacles, 10, [this](geometry_msgs::msg::PoseArray::ConstSharedPtr m) {onObstacles(*m);});
+    subscribeObstacles(obstacles);
     dynamics_sub_ = create_subscription<std_msgs::msg::Float32MultiArray>(
       dynamics, 10, [this](std_msgs::msg::Float32MultiArray::ConstSharedPtr m) {
         if (use_estimate_ && m->data.size() >= 2) {setScales(m->data[0], m->data[1]);}
       });
     reset_sub_ = create_subscription<std_msgs::msg::Empty>(
       reset, 10, [this](std_msgs::msg::Empty::ConstSharedPtr) {resetDriver();});
-    mode_sub_ = create_subscription<std_msgs::msg::String>(
-      "/cmd_gate/mode", rclcpp::QoS(1).reliable().transient_local(),
-      [this](std_msgs::msg::String::ConstSharedPtr m) {
-        if (gate_mode_ != "auto" && m->data == "auto") {resetDriver();}
-        gate_mode_ = m->data;
-      });
+    subscribeGate();
 
     parameter_callback_ = add_on_set_parameters_callback(
       [this](const std::vector<rclcpp::Parameter> & changed) {return onParameters(changed);});
@@ -239,6 +234,47 @@ private:
     return vd::makeRolloutParams(vehicle_, t, actuator_);
   }
 
+  void subscribeObstacles(const std::string & topic)
+  {
+    const auto type = declare_parameter("obstacle_msg", std::string("poses"));
+    if (type == "poses") {
+      obstacle_sub_ = create_subscription<geometry_msgs::msg::PoseArray>(
+        topic, 10, [this](geometry_msgs::msg::PoseArray::ConstSharedPtr m) {onObstacles(*m);});
+    } else if (type == "circles") {
+      circle_sub_ = create_subscription<unicorn_mppi_msgs::msg::ObstacleCircles>(
+        topic, 10, [this](unicorn_mppi_msgs::msg::ObstacleCircles::ConstSharedPtr m) {
+          onCircles(*m);
+        });
+    } else {
+      throw std::runtime_error("obstacle_msg: " + type + " (poses | circles)");
+    }
+  }
+
+  void subscribeGate()
+  {
+    const auto gate = declare_parameter("gate_state", std::string("cmd_gate"));
+    if (gate == "cmd_gate") {
+      mode_sub_ = create_subscription<std_msgs::msg::String>(
+        "/cmd_gate/mode", rclcpp::QoS(1).reliable().transient_local(),
+        [this](std_msgs::msg::String::ConstSharedPtr m) {
+          if (gate_mode_ != "auto" && m->data == "auto") {resetDriver();}
+          gate_mode_ = m->data;
+        });
+    } else if (gate == "drive_gate") {
+      gate_mode_ = "";
+      mode_sub_ = create_subscription<std_msgs::msg::String>(
+        declare_parameter("gate_state_topic", std::string("/drive_gate/state")), 10,
+        [this](std_msgs::msg::String::ConstSharedPtr m) {
+          const std::string mode = m->data.rfind("Autonomous", 0) == 0 ? "auto" : "stopped";
+          // the obstacles stay: they are in the map frame and the car may start next to one
+          if (gate_mode_ != "auto" && mode == "auto" && driver_) {driver_->reset();}
+          gate_mode_ = mode;
+        });
+    } else {
+      throw std::runtime_error("gate_state: " + gate + " (cmd_gate | drive_gate)");
+    }
+  }
+
   void resetDriver()
   {
     if (driver_) {driver_->reset();}
@@ -264,6 +300,17 @@ private:
       detections.push_back(
         {static_cast<float>(p.position.x), static_cast<float>(p.position.y),
           static_cast<float>(2.0 * obstacle_radius_)});
+    }
+    filter_.update(this->now().seconds(), detections, *track_);
+  }
+
+  void onCircles(const unicorn_mppi_msgs::msg::ObstacleCircles & m)
+  {
+    if (!use_obstacles_) {return;}
+    std::vector<um::DetectedObstacle> detections;
+    const size_t count = std::min({m.x.size(), m.y.size(), m.diameter.size()});
+    for (size_t i = 0; i < count; ++i) {
+      detections.push_back({m.x[i], m.y[i], m.diameter[i]});
     }
     filter_.update(this->now().seconds(), detections, *track_);
   }
@@ -304,7 +351,11 @@ private:
     diagnostics.apply_delay = static_cast<float>(apply_delay_);
     diagnostics.grip_scale = static_cast<float>(grip_);
     diagnostics.cornering_scale = static_cast<float>(cornering_);
-    if (!odom_) {return;}
+    if (!odom_) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 5000, "no command yet: waiting for %s", odom_topic_.c_str());
+      return;
+    }
     const double odom_time = seconds(odom_->header.stamp);
     diagnostics.odom_age = static_cast<float>(now - odom_time);
     if (now - odom_time > odom_timeout_ || now - odom_time < -0.1) {
@@ -516,6 +567,7 @@ private:
   int marker_divider_{0};
   double last_candidates_{-1e9};
   std::string gate_mode_{"auto"};
+  std::string odom_topic_;
 
   std::vector<um::Waypoint> line_;
   std::shared_ptr<const um::Track> track_;
@@ -532,6 +584,7 @@ private:
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_, wheel_sub_;
   rclcpp::Subscription<ackermann_msgs::msg::AckermannDriveStamped>::SharedPtr echo_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseArray>::SharedPtr obstacle_sub_;
+  rclcpp::Subscription<unicorn_mppi_msgs::msg::ObstacleCircles>::SharedPtr circle_sub_;
   rclcpp::Subscription<std_msgs::msg::Float32MultiArray>::SharedPtr dynamics_sub_;
   rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr reset_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr mode_sub_;

@@ -29,19 +29,25 @@ def _nodes(context):
         'odom_topic': odom, 'obstacle_topic': arg('obstacle_topic'),
         'use_obstacles': flag('use_obstacles'), 'use_dynamics_estimate': friction,
         'publish_candidates': flag('candidates'), 'use_sim_time': sim_time}
+    if arg('maps_root'):
+        params['raceline_file'] = os.path.join(arg('maps_root'), arg('map'), 'raceline', 'raceline.csv')
+    if arg('speed_max'):
+        params['speed_max'] = float(arg('speed_max'))
+    overrides = arg('overrides')
     nodes = [Node(package='unicorn_mppi', executable='mppi_node', name='mppi', output='screen',
-                  parameters=[arg('params'), params])]
+                  parameters=[arg('params')] + ([overrides] if overrides else []) + [params])]
     if state_source == 'estimate':
         nodes.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(
                 get_package_share_directory('unicorn_state_estimation'), 'launch', 'state_estimator.launch.py')),
-            launch_arguments={'vehicle': arg('vehicle'), 'surface': arg('surface'),
+            launch_arguments={'vehicle': arg('vehicle'), 'surface': arg('surface'), 'overrides': overrides,
                               'apply_delay': arg('apply_delay'), 'use_sim_time': arg('use_sim_time')}.items()))
     if friction:
         nodes.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(
                 get_package_share_directory('unicorn_friction_estimation'), 'launch', 'friction_estimator.launch.py')),
             launch_arguments={'vehicle': arg('vehicle'), 'surface': arg('surface'), 'odom_topic': odom,
+                              'overrides': overrides,
                               'apply_delay': arg('apply_delay'), 'use_sim_time': arg('use_sim_time')}.items()))
     return nodes
 
@@ -50,6 +56,10 @@ def generate_launch_description():
     share = get_package_share_directory('unicorn_mppi')
     return LaunchDescription([
         DeclareLaunchArgument('map', description='map folder with raceline/raceline.csv'),
+        DeclareLaunchArgument('maps_root', default_value='', description='folder of map folders; empty: $UNICORN_WS/maps'),
+        DeclareLaunchArgument('overrides', default_value='',
+                              description='params file for all nodes of this launch (another stack\'s topics)'),
+        DeclareLaunchArgument('speed_max', default_value='', description='[m/s] cap on the speed command; empty: params file'),
         DeclareLaunchArgument('vehicle', default_value='CAR', description='folder under src/unicorn-mppi/config'),
         DeclareLaunchArgument('surface', default_value='default'),
         DeclareLaunchArgument('speed_scale', default_value='0.3', description='x raceline speed'),

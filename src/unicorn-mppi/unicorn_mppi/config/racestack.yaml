@@ -1,0 +1,27 @@
+# Overrides for freshleesh/ur-racestack (cars/nuc14), loaded after the package defaults by racestack.launch.py.
+mppi:
+  ros__parameters:
+    command_topic: /vesc/high_level/ackermann_cmd
+    gate_state: drive_gate
+    obstacle_msg: circles
+    # the obstacle map already confirms and remembers obstacles, so MPPI must not hold them after the map drops them
+    confirm_hits: 2
+    time_to_live: 0.3
+state_estimator:
+  ros__parameters:
+    imu:
+      topic: /imu/data
+    pose:
+      topic: /car_state/odom
+    # /vesc/odom is already in m/s with the ERPM gain of the stack that runs the VESC
+    wheel:
+      topic: /vesc/odom
+      type: odometry
+    mount:
+      source: tf
+friction_estimator:
+  ros__parameters:
+    imu_topic: /imu/data
+    gate_state_topic: /drive_gate/state
+    mount:
+      source: tf
