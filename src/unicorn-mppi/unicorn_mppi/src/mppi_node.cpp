@@ -99,7 +99,12 @@ public:
       });
     reset_sub_ = create_subscription<std_msgs::msg::Empty>(
       reset, 10, [this](std_msgs::msg::Empty::ConstSharedPtr) {resetDriver();});
-    subscribeGate();
+    mode_sub_ = create_subscription<std_msgs::msg::String>(
+      "/cmd_gate/mode", rclcpp::QoS(1).reliable().transient_local(),
+      [this](std_msgs::msg::String::ConstSharedPtr m) {
+        if (gate_mode_ != "auto" && m->data == "auto") {resetDriver();}
+        gate_mode_ = m->data;
+      });
 
     parameter_callback_ = add_on_set_parameters_callback(
       [this](const std::vector<rclcpp::Parameter> & changed) {return onParameters(changed);});
@@ -247,31 +252,6 @@ private:
         });
     } else {
       throw std::runtime_error("obstacle_msg: " + type + " (poses | circles)");
-    }
-  }
-
-  void subscribeGate()
-  {
-    const auto gate = declare_parameter("gate_state", std::string("cmd_gate"));
-    if (gate == "cmd_gate") {
-      mode_sub_ = create_subscription<std_msgs::msg::String>(
-        "/cmd_gate/mode", rclcpp::QoS(1).reliable().transient_local(),
-        [this](std_msgs::msg::String::ConstSharedPtr m) {
-          if (gate_mode_ != "auto" && m->data == "auto") {resetDriver();}
-          gate_mode_ = m->data;
-        });
-    } else if (gate == "drive_gate") {
-      gate_mode_ = "";
-      mode_sub_ = create_subscription<std_msgs::msg::String>(
-        declare_parameter("gate_state_topic", std::string("/drive_gate/state")), 10,
-        [this](std_msgs::msg::String::ConstSharedPtr m) {
-          const std::string mode = m->data.rfind("Autonomous", 0) == 0 ? "auto" : "stopped";
-          // the obstacles stay: they are in the map frame and the car may start next to one
-          if (gate_mode_ != "auto" && mode == "auto" && driver_) {driver_->reset();}
-          gate_mode_ = mode;
-        });
-    } else {
-      throw std::runtime_error("gate_state: " + gate + " (cmd_gate | drive_gate)");
     }
   }
 

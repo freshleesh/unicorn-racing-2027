@@ -2,7 +2,6 @@
 mppi:
   ros__parameters:
     command_topic: /vesc/high_level/ackermann_cmd
-    gate_state: drive_gate
     obstacle_msg: circles
     # the obstacle map already confirms and remembers obstacles, so MPPI must not hold them after the map drops them
     confirm_hits: 2
