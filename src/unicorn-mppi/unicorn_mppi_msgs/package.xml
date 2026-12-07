@@ -3,7 +3,7 @@
 <package format="3">
   <name>unicorn_mppi_msgs</name>
   <version>0.1.0</version>
-  <description>Messages of the MPPI stack: controller diagnostics and the simulator ground-truth state.</description>
+  <description>Messages of the MPPI stack: controller diagnostics, obstacle circles and the simulator ground-truth state.</description>
   <maintainer email="nhgnhg250@gmail.com">nhg0209</maintainer>
   <license>MIT</license>
 
