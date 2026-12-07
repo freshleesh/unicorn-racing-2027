@@ -80,8 +80,8 @@ TEST_F(Files, SimKeepsTheOldValuesExceptTheWheelbaseFit)
 TEST_F(Files, CarKeepsItsOwnBodyAndTheMovedAccelerationLimit)
 {
   const Vehicle car = loadVehicle("CAR"), sim = loadVehicle("SIM");
-  EXPECT_EQ(car.v.m, 4.62); EXPECT_EQ(car.v.Iz, 0.05797); EXPECT_EQ(car.v.lf, 0.1741);
-  EXPECT_EQ(car.v.lr, 0.1559); EXPECT_EQ(car.v.h, 0.014); EXPECT_EQ(car.a.accel_limit, 3.0);
+  EXPECT_EQ(car.v.m, 3.83); EXPECT_EQ(car.v.Iz, 0.048); EXPECT_EQ(car.v.lf, 0.1701);
+  EXPECT_EQ(car.v.lr, 0.1599); EXPECT_EQ(car.v.h, 0.014); EXPECT_EQ(car.a.accel_limit, 3.0);
   EXPECT_EQ(car.a.steer_delay, 0.04);
   expectSameTire(car.t, sim.t);
 }

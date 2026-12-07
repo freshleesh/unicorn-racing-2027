@@ -103,8 +103,8 @@ TEST(Adapters, CarReadsTheCarFiles)
 {
   auto node = makeNode("CAR");
   Adapters a(*node, [](const unicorn_se::Measurement &) {});
-  EXPECT_EQ(a.settings().vehicle.m, 4.62);
-  EXPECT_EQ(a.settings().pose_offset, -0.1559);
+  EXPECT_EQ(a.settings().vehicle.m, 3.83);
+  EXPECT_EQ(a.settings().pose_offset, -0.1599);
   EXPECT_EQ(a.actuator().steer_delay, 0.04);
 }
 
@@ -116,7 +116,7 @@ TEST(Adapters, SingleMountValuesCanBeReplacedAndAPoseFrameIsLookedUp)
   Adapters a(*node, [](const unicorn_se::Measurement &) {});
   EXPECT_TRUE(a.mountMatrix().isApprox(
       unicorn_se::mountRotation(-1.5688, 0.249, 3.1416), 1e-9));
-  EXPECT_NEAR(a.settings().pose_offset, 0.13 - 0.1559, 1e-12);
+  EXPECT_NEAR(a.settings().pose_offset, 0.13 - 0.1599, 1e-12);
 }
 
 TEST(AdaptersTfMount, InputsAreDroppedUntilTheMountArrives)
