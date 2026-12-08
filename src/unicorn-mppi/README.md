@@ -83,6 +83,8 @@ MPPI is also the "MPPI (UNICORN)" block in the Controller slot of ur-pit (`cars/
 Steering and speed limits and the wheelbase check still come from this repository's team files (`cmd_gate.yaml`, `vesc.yaml`).
 `speed_max` is the board's `max_auto_speed`; restart the block after changing it.
 
+`racestack.yaml` also sets `steering.right_gain` (the nuc14 linkage turns 0.83 of a right command at the single VESC servo gain; MPPI divides its right commands by it) and `steering.max_left/right`, the wheel-angle limits used instead of `cmd_gate.yaml`. Both hold only for the servo gain and offset they were measured with.
+
 ### Car test procedure
 
 Not run on the car yet.

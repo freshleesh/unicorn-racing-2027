@@ -2,12 +2,12 @@
 # Measure accel_limit and the speed loop before running MPPI on the car.
 meta:
   status: unverified
-  measured_on: null
-  source: "steering delay/tau: servo command to yaw rate, ff_controller.yaml (laptop/ctrl_id); accel_limit: old CAR a_max, origin unknown; rest copied from SIM"
+  measured_on: "2026-12-08"
+  source: "steering delay/tau: 2026-12-08 car measurement, about 0.1 s in total; accel_limit: old CAR a_max, origin unknown; rest copied from SIM"
   fit_error: null
 steering:
   delay: 0.04
-  tau: 0.02
+  tau: 0.06
   rate_max: 3.2
   link_scale: 1.0
   link_offset: 0.0
