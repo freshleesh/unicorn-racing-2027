@@ -96,6 +96,7 @@ private:
   std::deque<std::pair<double, double>> commands_;
   double steer_{0.0}, steer_time_{-1.0};
   double command_delay_{0.0};
+  double right_gain_{1.0};
   bool calibrating_{false};
   double calibration_seconds_{2.0}, calibration_start_{-1.0};
   std::vector<Eigen::Vector3d> still_accel_, still_gyro_;

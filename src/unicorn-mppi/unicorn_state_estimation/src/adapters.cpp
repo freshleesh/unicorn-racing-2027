@@ -118,6 +118,8 @@ Adapters::Adapters(rclcpp::Node & node, Sink sink)
   // ---- steering command -> servo model -> angle (only the tyre aid needs it)
   topics_.command = text("command.topic", "/vesc/ackermann_cmd");
   command_delay_ = d("command.apply_delay", 0.0);
+  right_gain_ = d("steering.right_gain", 1.0);
+  vd::applySteeringLimits(d("steering.max_left", 0.0), d("steering.max_right", 0.0), s.vehicle);
 
   s.q_accel = d("filter.q_accel", s.q_accel);
   s.q_rddot = d("filter.q_rddot", s.q_rddot);
@@ -383,7 +385,9 @@ void Adapters::feed(
     }
   } else if (input == "command") {
     const auto m = decode<ackermann_msgs::msg::AckermannDriveStamped>(raw);
-    onCommand(stampOr(m.header.stamp), m.drive.steering_angle);
+    onCommand(
+      stampOr(m.header.stamp),
+      vehicle_dynamics::wheelFromCommand(m.drive.steering_angle, right_gain_));
   }
 }
 

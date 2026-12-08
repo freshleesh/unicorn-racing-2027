@@ -173,6 +173,27 @@ TEST_F(Files, OutlineOfTheSimCar)
   EXPECT_EQ(static_cast<float>(o.circle_offsets[2]), 0.179f);
 }
 
+TEST_F(Files, OutlineUsesTheRearOverhangWhenGiven)
+{
+  VehicleParams v;
+  v.lf = 0.1701;
+  v.lr = 0.1599;
+  Geometry g{0.237, 0.237, 0.286, 0.2032, 0.545};
+  g.rear_overhang = 0.125;
+  const Outline o = outline(v, g);
+  EXPECT_NEAR(o.rear, -0.285, 1e-9);
+  EXPECT_NEAR(o.front, 0.260, 1e-9);
+}
+
+TEST(RightGain, ConvertsOnlyRightTurnsAndRoundTrips)
+{
+  EXPECT_DOUBLE_EQ(wheelFromCommand(0.3, 0.83), 0.3);
+  EXPECT_DOUBLE_EQ(wheelFromCommand(-0.5, 0.83), -0.415);
+  EXPECT_DOUBLE_EQ(commandFromWheel(0.3, 0.83), 0.3);
+  EXPECT_DOUBLE_EQ(commandFromWheel(-0.415, 0.83), -0.5);
+  EXPECT_DOUBLE_EQ(commandFromWheel(-0.4, 1.0), -0.4);
+}
+
 TEST(SteeringLink, NeutralLinkReturnsTheDecodedAngle)
 {
   const ServoMap driver{-1.0, 0.463};

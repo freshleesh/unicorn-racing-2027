@@ -124,6 +124,10 @@ private:
     const auto surface = declare_parameter("surface", std::string("default"));
     const vd::Vehicle car = vd::loadVehicle(name, surface);
     vehicle_ = car.v;
+    right_gain_ = declare_parameter("steering.right_gain", 1.0);
+    vd::applySteeringLimits(
+      declare_parameter("steering.max_left", 0.0), declare_parameter("steering.max_right", 0.0),
+      vehicle_);
     actuator_ = car.a;
     tire_ = car.t;
     const auto o = vd::outline(vehicle_, car.geometry);
@@ -269,7 +273,8 @@ private:
     const double link_delay = std::max(apply_delay_ - 0.5 * gate_period_, 0.0);
     driver_->commandSent(
       now + link_delay,
-      {static_cast<float>(m.drive.steering_angle), static_cast<float>(m.drive.speed)});
+      {static_cast<float>(vd::wheelFromCommand(m.drive.steering_angle, right_gain_)),
+        static_cast<float>(m.drive.speed)});
   }
 
   void onObstacles(const geometry_msgs::msg::PoseArray & m)
@@ -303,7 +308,7 @@ private:
     msg.header.stamp = diagnostics.header.stamp;
     msg.header.frame_id = "base_link";
     // hold the steering: straightening mid-corner would drive into the wall
-    msg.drive.steering_angle = last_command_.steer;
+    msg.drive.steering_angle = vd::commandFromWheel(last_command_.steer, right_gain_);
     msg.drive.speed = 0.0;
     command_pub_->publish(msg);
     record({last_command_.steer, 0.0f});
@@ -397,7 +402,7 @@ private:
     ackermann_msgs::msg::AckermannDriveStamped msg;
     msg.header.stamp = this->now();
     msg.header.frame_id = "base_link";
-    msg.drive.steering_angle = solution.command.steer;
+    msg.drive.steering_angle = vd::commandFromWheel(solution.command.steer, right_gain_);
     msg.drive.speed = solution.command.speed;
     command_pub_->publish(msg);
     record(solution.command);
@@ -541,6 +546,7 @@ private:
   float base_speed_scale_{1.0f};
 
   double apply_delay_, gate_period_, rate_, odom_timeout_, wheel_timeout_;
+  double right_gain_{1.0};
   double obstacle_radius_, candidate_rate_;
   int candidate_count_;
   bool use_obstacles_, use_estimate_, publish_markers_, publish_candidates_;

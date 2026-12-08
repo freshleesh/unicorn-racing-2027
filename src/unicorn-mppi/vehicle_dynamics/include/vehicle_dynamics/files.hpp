@@ -23,6 +23,7 @@ struct Geometry
   double width_over_wheels{0.0};
   double body_width{0.0};
   double length{0.0};
+  double rear_overhang{-1.0};  ///< rear axle to tail; negative: body centred on the axles
 };
 
 namespace files_detail
@@ -103,7 +104,10 @@ inline void loadVehicleFile(
   v.h = y("cg_height");
   const Geometry g{y("track_front"), y("track_rear"), y("width_over_wheels"), y("body_width"),
     y("length")};
-  if (geometry) {*geometry = g;}
+  if (geometry) {
+    *geometry = g;
+    if (y.root["rear_overhang"]) {geometry->rear_overhang = y("rear_overhang");}
+  }
 }
 
 /// Steering angle and speed limits are not here: they come from cmd_gate.yaml.
@@ -190,6 +194,13 @@ inline void applyCmdGate(const CmdGateFile & gate, VehicleParams & v)
   v.v_min = -gate.max_speed;
 }
 
+/// Wheel-angle limits of a stack whose gate is not cmd_gate; 0 keeps the cmd_gate.yaml value.
+inline void applySteeringLimits(double left, double right, VehicleParams & v)
+{
+  if (left > 0.0) {v.s_max = left;}
+  if (right > 0.0) {v.s_min = -right;}
+}
+
 /// A pose in a parent frame: p [m], rotation matrix (frame -> parent).
 struct Pose3
 {
@@ -239,8 +250,8 @@ inline Outline outline(const VehicleParams & v, const Geometry & g)
   auto mm = [](double x) {return std::round(x * 1000.0) / 1000.0;};
   const double centre = (v.lf - v.lr) / 2.0;
   Outline out;
-  out.front = mm(centre + g.length / 2.0);
-  out.rear = mm(centre - g.length / 2.0);
+  out.rear = mm(g.rear_overhang < 0.0 ? centre - g.length / 2.0 : -v.lr - g.rear_overhang);
+  out.front = mm(g.rear_overhang < 0.0 ? centre + g.length / 2.0 : out.rear + g.length);
   out.half_width = std::round(g.width_over_wheels / 2.0 * 10000.0) / 10000.0;
   const double middle = mm((out.front + out.rear) / 2.0);
   out.circle_offsets = {{mm(middle - 0.185), middle, mm(middle + 0.185)}};
