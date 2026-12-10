@@ -80,13 +80,14 @@ profiles:
     label: "Controller (RL residual, raceline) on locest"
     # state estimator + RL policy (unicorn_rl), output /drive -> cmd_gate. Needs a localization (/locest/odometry),
     # the rl-racing checkout ($RL_RACING or ~/rl-racing) and src/unicorn-rl/policy/policy.pt (src/unicorn-rl/README.md)
-    cmd: "ros2 launch unicorn_rl rl.launch.py map:={map} vehicle:={vehicle} speed_max:={speed_max}"
+    cmd: "ros2 launch unicorn_rl rl.launch.py map:={map} policy:={policy} vehicle:={vehicle} speed_max:={speed_max}"
     detect: [rl.launch.py]
     group: ff
     requires: [low_level]
     requires_any: [locest_curve, locest_simple]
     args:
       - {name: map, type: map, required: true, need: "raceline/global_waypoints.json"}
+      - {name: policy, type: name, default: "e0_0.33"}   # e0_0.33 (accurate) | e0_0.6 (fast): src/unicorn-rl/policy/<name>.pt
       - {name: vehicle, type: name, default: "CAR"}   # state estimator config
       - {name: speed_max, type: float, default: "1.0", min: 0.0, max: 8.0}   # [m/s] cap on the speed command
   record:

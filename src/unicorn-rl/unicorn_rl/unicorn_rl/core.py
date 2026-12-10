@@ -40,9 +40,30 @@ def raceline_dir(map_name: str, maps_root: str = '') -> str:
     return folder
 
 
-def default_policy_path() -> str:
+def policy_dir() -> str:
+    """Where exported policies live: $UNICORN_WS/src/unicorn-rl/policy (not installed; read in place)."""
     ws = os.environ.get('UNICORN_WS', os.path.expanduser('~/unicorn_ws'))
-    return os.path.join(ws, 'src', 'unicorn-rl', 'policy', 'policy.pt')
+    return os.path.join(ws, 'src', 'unicorn-rl', 'policy')
+
+
+def available_policies(folder: str = '') -> list[str]:
+    folder = folder or policy_dir()
+    return sorted(f[:-3] for f in os.listdir(folder) if f.endswith('.pt')) if os.path.isdir(folder) else []
+
+
+def resolve_policy(policy: str, folder: str = '') -> str:
+    """`policy` is a name (`e0_0.33` -> <policy_dir>/e0_0.33.pt) or a path (contains '/' or ends in .pt)."""
+    folder = folder or policy_dir()
+    if not policy:
+        raise RuntimeError(f'policy is empty; one of {available_policies(folder)} in {folder}, or a .pt path')
+    if '/' in policy or policy.endswith('.pt'):
+        path = os.path.abspath(os.path.expanduser(policy))
+    else:
+        path = os.path.join(folder, policy + '.pt')
+    if not os.path.isfile(path):
+        raise RuntimeError(f'policy {policy!r}: {path} not found; available in {folder}: '
+                           f'{available_policies(folder)}')
+    return path
 
 
 def quat_to_matrix(x: float, y: float, z: float, w: float) -> tuple[tuple[float, float, float], ...]:

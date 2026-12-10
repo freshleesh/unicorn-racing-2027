@@ -1,6 +1,6 @@
 """RL controller as the Controller block of freshleesh/ur-racestack: state estimator + rl_node.
 
-    ros2 launch unicorn_rl racestack.launch.py map:=map_1127_1959 maps_root:=/work/unicorn-rs/cars/nuc14/maps
+    ros2 launch unicorn_rl racestack.launch.py map:=map_1127_1959 maps_root:=/work/unicorn-rs/cars/nuc14/maps [policy:=e0_0.6]
 
 Needs the stack's sensors, static TF, localization (/car_state/odom) and drive gate; UNICORN_WS points at this
 repository. The estimator reads unicorn_mppi/config/racestack.yaml (the same topics as for MPPI).
@@ -20,7 +20,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('map', description='map folder with raceline/global_waypoints.json'),
         DeclareLaunchArgument('maps_root', description='folder of map folders'),
-        DeclareLaunchArgument('policy', default_value=''),
+        DeclareLaunchArgument('policy', default_value='', description='e0_0.33 | e0_0.6 | .pt path; empty: rl.launch.py default'),
         DeclareLaunchArgument('rl_racing_root', default_value=''),
         DeclareLaunchArgument('speed_max', default_value='1.0',
                               description='[m/s] the drive gate\'s max_auto_speed, so the command is what the gate passes'),

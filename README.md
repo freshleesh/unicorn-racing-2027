@@ -30,5 +30,6 @@ Third-party sources under `src/drivers`: see `src/drivers/VENDORED.md`.
 ## RL controller (`src/unicorn-rl`, branch `rl-stack`)
 
 Residual RL policy from `nhg0209/rl-racing` on the raceline (Pure Pursuit base + SAC residual), output `/drive`.
-Manager profile `rl`, or `ros2 launch unicorn_rl rl.launch.py map:=<map> speed_max:=1.0`.
-Needs the rl-racing checkout and torch in the env, and an exported `policy.pt`: see `src/unicorn-rl/README.md`.
+Manager profile `rl`, or `ros2 launch unicorn_rl rl.launch.py map:=<map> policy:=e0_0.33 speed_max:=1.0`
+(`policy:=e0_0.33` more accurate, `e0_0.6` faster). Needs the rl-racing checkout and torch in the env, and the exported
+policies in `src/unicorn-rl/policy/`: see `src/unicorn-rl/README.md`.

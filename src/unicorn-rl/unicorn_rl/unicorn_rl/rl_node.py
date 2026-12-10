@@ -38,7 +38,8 @@ class RlNode(Node):
         from rl_racing.common.track_data import RefPath
 
         torch.set_num_threads(int(p('torch_threads', 1).value))
-        policy_path = p('policy', '').value or core.default_policy_path()
+        policy_name = p('policy', '').value
+        policy_path = core.resolve_policy(policy_name)
         action = p('action', '').value or None
         policy = deploy.PolicyRuntime.load(policy_path, action=action)
         folder = core.raceline_dir(p('map', '').value, p('maps_root', '').value)
@@ -53,9 +54,15 @@ class RlNode(Node):
         self.imu_mount = None
 
         src = policy.info or {}
+        try:
+            picked = json.loads(src.get('selection') or 'null') or {}
+        except ValueError:
+            picked = {}
+        self.policy_name = policy_name
         self.get_logger().info(
-            f'rl-racing {root}; policy {policy_path} (action {policy.action}, '
-            f'checkpoint {src.get("checkpoint", "?")}, trained on {src.get("train_map", "?")}); '
+            f'rl-racing {root}; policy {policy_name} = {policy_path} (sweep config '
+            f'{picked.get("picked", "?")}, e0 {src.get("reward_e0_m", "?")} m, action {policy.action}, '
+            f'checkpoint {str(src.get("checkpoint_sha256", "?"))[:12]}); '
             f'raceline {folder} ({ref.lap_length:.1f} m); speed_max {self.loop.speed_max} m/s')
 
         self.tf_buffer = Buffer()
@@ -132,7 +139,7 @@ class RlNode(Node):
 
     def publish_diagnostics(self):
         d = dict(self.loop.last)
-        d.update(valid=bool(self.last_cmd and self.last_cmd.valid), engaged=self.gate.engaged,
+        d.update(policy=self.policy_name, valid=bool(self.last_cmd and self.last_cmd.valid), engaged=self.gate.engaged,
                  solve_ms_max=round(self.loop.solve_ms_max, 2))
         for k, v in list(d.items()):
             if isinstance(v, float):

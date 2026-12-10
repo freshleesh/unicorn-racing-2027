@@ -55,6 +55,25 @@ def test_missing_rl_racing_is_a_clear_error(tmp_path):
         core.add_rl_racing_to_path(str(tmp_path))
 
 
+def test_policy_by_name_or_path(tmp_path, monkeypatch):
+    """policy:=e0_0.33 picks src/unicorn-rl/policy/e0_0.33.pt; a path is used as given."""
+    folder = tmp_path / 'src' / 'unicorn-rl' / 'policy'
+    folder.mkdir(parents=True)
+    for name in ('e0_0.33', 'e0_0.6'):
+        (folder / f'{name}.pt').write_bytes(b'')
+    (folder / 'e0_0.6.json').write_text('{}')
+    monkeypatch.setenv('UNICORN_WS', str(tmp_path))
+    assert core.available_policies() == ['e0_0.33', 'e0_0.6']
+    assert core.resolve_policy('e0_0.6') == str(folder / 'e0_0.6.pt')
+    other = tmp_path / 'elsewhere.pt'
+    other.write_bytes(b'')
+    assert core.resolve_policy(str(other)) == str(other)
+    with pytest.raises(RuntimeError, match=r"\['e0_0.33', 'e0_0.6'\]"):
+        core.resolve_policy('e0_0.45')
+    with pytest.raises(RuntimeError, match='policy is empty'):
+        core.resolve_policy('')
+
+
 # ── control loop with the real rl_racing.common.deploy ──────────────────────────────────────
 
 def _rl_racing_root():

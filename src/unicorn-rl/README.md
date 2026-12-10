@@ -8,7 +8,7 @@ acceleration), the same as `ff_controller` and MPPI, so `cmd_gate` and the VESC 
 | Package / folder | Role |
 |---|---|
 | `unicorn_rl` | `rl_node` (ROS 2 Python), `rl.launch.py`, `racestack.launch.py`, `config/`. |
-| `policy/` | Where the exported policy file goes (`policy.pt`, not in git). See `policy/README.md`. |
+| `policy/` | Exported policies, `<name>.pt` (not in git): `e0_0.33` and `e0_0.6`. See `policy/README.md`. |
 
 The node keeps no copy of the observation layout, the normalisation or the action convention. It imports
 `rl_racing.common.deploy` from an rl-racing checkout on the car, the same code the training environment is tested
@@ -31,29 +31,31 @@ Export on the GPU server, where the checkpoints are (rl-racing `scripts/tools/ex
 
 ```bash
 cd /opt/IsaacLab     # in the Isaac container; the rl-racing checkout is /workspace
-./isaaclab.sh -p /workspace/scripts/tools/export_policy.py --sweep-dir build/sweep/<name> --rank-only   # ranking table only
-./isaaclab.sh -p /workspace/scripts/tools/export_policy.py --sweep-dir build/sweep/<name>               # -> build/export/policy.pt
+./isaaclab.sh -p /workspace/scripts/tools/export_policy.py --sweep-dir build/sweep/main --rank-only   # ranking table only
+./isaaclab.sh -p /workspace/scripts/tools/export_policy.py --sweep-dir build/sweep/main --pick e0_0.6_s101 --out build/export/e0_0.6.pt
+./isaaclab.sh -p /workspace/scripts/tools/export_policy.py --sweep-dir build/sweep/main --pick e0_0.33_s102 --out build/export/e0_0.33.pt
 ```
 
 Relative paths are relative to the rl-racing checkout, not the current folder. A sweep name that does not exist
 prints the sweeps in `build/sweep/` and how many of their configurations have validation results.
-On the server host the files are `~/rl-racing/build/export/policy.{pt,json}`.
+On the server host the files are in `~/rl-racing/build/export/`.
 
-`--sweep-dir` picks the best configuration of a sweep that has a fixed-policy validation (`run_sweep.py --validate`).
+`--sweep-dir` alone picks the best configuration of a sweep that has a fixed-policy validation (`run_sweep.py --validate`).
 Ranking: configurations that reached the end of the ADR curriculum first, then the finish rate on the validation
 conditions (higher first), then the mean lap time over the maps every candidate finished, then the mean lateral error.
 `--pick <config>` overrides it and `--run <run dir>` exports one run. The export uses the EMA weights and the expected
 action (the fixed-policy convention of the rl-racing evaluation), checks itself against the skrl model on random
-observations, and writes `policy.json` next to the `.pt` (source run, checkpoint hash, git, car.yaml hash, ranking).
+observations, and writes `<name>.json` next to the `.pt` (source run, checkpoint hash, git, car.yaml hash, ranking).
 
-Copy `policy.pt` (and `policy.json`) to `src/unicorn-rl/policy/` on the car, or pass `policy:=<path>`.
+Copy the `.pt` and `.json` files to `src/unicorn-rl/policy/` on the car. The file name is the policy name: `policy:=e0_0.6`
+loads `src/unicorn-rl/policy/e0_0.6.pt`; `policy:=<path>.pt` loads any file.
 
 ## Run
 
 Old stack (`low_level` + `cmd_gate` + a localization on `/locest/odometry`). In the manager this is the `rl` profile:
 
 ```bash
-ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 speed_max:=1.0
+ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33 speed_max:=1.0
 ```
 
 ur-racestack (`/car_state/odom`, `/imu/data`, output `/vesc/high_level/ackermann_cmd`, gate `/drive_gate/state`):
@@ -72,7 +74,7 @@ ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 use_sim_time:=true state_
 | Argument | Default | Meaning |
 |---|---|---|
 | `map` | | Folder in `$UNICORN_WS/maps` (or `maps_root`) with `raceline/global_waypoints.json`. |
-| `policy` | `src/unicorn-rl/policy/policy.pt` | Exported policy file. |
+| `policy` | `e0_0.33` | `e0_0.33` (more accurate) or `e0_0.6` (faster), a file in `src/unicorn-rl/policy/`, or a `.pt` path. |
 | `rl_racing_root` | `$RL_RACING`, `~/rl-racing` | rl-racing checkout. |
 | `speed_max` | 1.0 | [m/s] Cap on the speed command. Start low; the policy was trained for the full speed range. |
 | `state_source` | `estimate` | `estimate`: start the state estimator (`/state_estimator/odom`), `truth`: `/sim/odom_truth`, `topic`: `state_topic:=`. |
