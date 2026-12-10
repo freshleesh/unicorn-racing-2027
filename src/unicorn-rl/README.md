@@ -30,9 +30,14 @@ The node never imports Isaac Lab or skrl: `rl_racing.common` needs numpy, torch 
 Export on the GPU server, where the checkpoints are (rl-racing `scripts/tools/export_policy.py`):
 
 ```bash
-./isaaclab.sh -p scripts/tools/export_policy.py --sweep-dir build/sweep/main --rank-only     # ranking table only
-./isaaclab.sh -p scripts/tools/export_policy.py --sweep-dir build/sweep/main --out build/export/policy.pt
+cd /opt/IsaacLab     # in the Isaac container; the rl-racing checkout is /workspace
+./isaaclab.sh -p /workspace/scripts/tools/export_policy.py --sweep-dir build/sweep/<name> --rank-only   # ranking table only
+./isaaclab.sh -p /workspace/scripts/tools/export_policy.py --sweep-dir build/sweep/<name>               # -> build/export/policy.pt
 ```
+
+Relative paths are relative to the rl-racing checkout, not the current folder. A sweep name that does not exist
+prints the sweeps in `build/sweep/` and how many of their configurations have validation results.
+On the server host the files are `~/rl-racing/build/export/policy.{pt,json}`.
 
 `--sweep-dir` picks the best configuration of a sweep that has a fixed-policy validation (`run_sweep.py --validate`).
 Ranking: configurations that reached the end of the ADR curriculum first, then the finish rate on the validation
