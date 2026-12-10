@@ -1,0 +1,129 @@
+# unicorn-rl
+
+The residual RL controller from [nhg0209/rl-racing](https://github.com/nhg0209/rl-racing) on this stack.
+Pure Pursuit on the raceline is the base. A SAC policy, trained in Isaac Lab on many surfaces, adds a steering curvature
+residual and chooses the longitudinal acceleration. Output `/drive` (AckermannDriveStamped: speed, steering angle,
+acceleration), the same as `ff_controller` and MPPI, so `cmd_gate` and the VESC chain stay unchanged.
+
+| Package / folder | Role |
+|---|---|
+| `unicorn_rl` | `rl_node` (ROS 2 Python), `rl.launch.py`, `racestack.launch.py`, `config/`. |
+| `policy/` | Where the exported policy file goes (`policy.pt`, not in git). See `policy/README.md`. |
+
+The node keeps no copy of the observation layout, the normalisation or the action convention. It imports
+`rl_racing.common.deploy` from an rl-racing checkout on the car, the same code the training environment is tested
+against (`tests/test_deploy.py` there). A policy file carries the constants it was trained with (obs spec hash, `b_kappa`,
+`a_max`, steering limit, wheelbase) and the node refuses one that does not match the checkout.
+
+## Setup (once per car)
+
+```bash
+git clone -b dev https://github.com/nhg0209/rl-racing ~/rl-racing      # or set $RL_RACING / rl_racing_root:=
+conda activate unicorn && pip install torch numpy pyyaml              # CPU torch is enough: about 2 ms per step
+cbuild unicorn_rl
+```
+
+The node never imports Isaac Lab or skrl: `rl_racing.common` needs numpy, torch and PyYAML only.
+
+## Policy file
+
+Export on the GPU server, where the checkpoints are (rl-racing `scripts/tools/export_policy.py`):
+
+```bash
+./isaaclab.sh -p scripts/tools/export_policy.py --sweep-dir build/sweep/main --rank-only     # ranking table only
+./isaaclab.sh -p scripts/tools/export_policy.py --sweep-dir build/sweep/main --out build/export/policy.pt
+```
+
+`--sweep-dir` picks the best configuration of a sweep that has a fixed-policy validation (`run_sweep.py --validate`).
+Ranking: configurations that reached the end of the ADR curriculum first, then the finish rate on the validation
+conditions (higher first), then the mean lap time over the maps every candidate finished, then the mean lateral error.
+`--pick <config>` overrides it and `--run <run dir>` exports one run. The export uses the EMA weights and the expected
+action (the fixed-policy convention of the rl-racing evaluation), checks itself against the skrl model on random
+observations, and writes `policy.json` next to the `.pt` (source run, checkpoint hash, git, car.yaml hash, ranking).
+
+Copy `policy.pt` (and `policy.json`) to `src/unicorn-rl/policy/` on the car, or pass `policy:=<path>`.
+
+## Run
+
+Old stack (`low_level` + `cmd_gate` + a localization on `/locest/odometry`). In the manager this is the `rl` profile:
+
+```bash
+ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 speed_max:=1.0
+```
+
+ur-racestack (`/car_state/odom`, `/imu/data`, output `/vesc/high_level/ackermann_cmd`, gate `/drive_gate/state`):
+
+```bash
+ros2 launch unicorn_rl racestack.launch.py map:=map_1127_1959 speed_max:=1.0
+```
+
+Gazebo (`src/sim-gazebo`; start `bringup.launch.py` first, as for MPPI):
+
+```bash
+ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 vehicle:=SIM use_sim_time:=true state_source:=estimate
+ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 use_sim_time:=true state_source:=truth   # true state
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `map` | | Folder in `$UNICORN_WS/maps` (or `maps_root`) with `raceline/global_waypoints.json`. |
+| `policy` | `src/unicorn-rl/policy/policy.pt` | Exported policy file. |
+| `rl_racing_root` | `$RL_RACING`, `~/rl-racing` | rl-racing checkout. |
+| `speed_max` | 1.0 | [m/s] Cap on the speed command. Start low; the policy was trained for the full speed range. |
+| `state_source` | `estimate` | `estimate`: start the state estimator (`/state_estimator/odom`), `truth`: `/sim/odom_truth`, `topic`: `state_topic:=`. |
+| `vehicle`, `surface`, `apply_delay` | `CAR`, `default`, 0.02 | State estimator arguments, as for MPPI. |
+| `overrides`, `params` | | Extra parameter files for the node (and the estimator). |
+
+Node parameters are in `config/rl.yaml` (old stack) and `config/racestack.yaml` (topics for ur-racestack).
+
+Topics of the node:
+
+| Topic | Type | |
+|---|---|---|
+| `state_topic` | `Odometry` (in) | `base_link` (rear axle) pose in the raceline frame, body twist. |
+| `imu_topic` | `Imu` (in) | Rotated into `base_link` with `/tf_static`: `ax`, `ay`, yaw rate. |
+| `/vesc/odom` | `Odometry` (in) | `twist.linear.x` is the wheel speed. |
+| `gate_topic` | `String` (in) | Rising edge of the engaged state restarts the policy history. `gate_topic:=''` turns it off. |
+| `/rl/reset` | `Empty` (in) | Restart the policy history. |
+| `command_topic` | `AckermannDriveStamped` (out) | 50 Hz. |
+| `/rl/diagnostics` | `String` (out) | JSON: residuals, `kappa_pp`, `s`, `d`, `e_psi`, stop reason, step time. |
+
+## How the policy is mapped onto this car
+
+- **Control period 20 ms**, the policy step in training. One timer tick = one policy step; the history of past
+  observations and actions (26 samples, up to 100 steps = 2 s back) is kept in the node.
+- **Acceleration to speed.** The policy outputs a longitudinal acceleration (in training, a VESC current command).
+  This stack has a speed loop on the VESC, so the node sends `speed = v_wheel + tau * a` with `tau = 0.18 s`, the
+  first-order speed-loop time constant measured on the car (`car.yaml` `real.drivetrain.vesc_speed_tau_s`): the
+  speed loop then gives about `a`. No reverse; capped at `speed_max`. `acceleration` in the message carries `a` for logging.
+- **Raceline only.** In training the target path can be shifted sideways; on the car the shift is 0, so the policy
+  follows the raceline of the map.
+- **State.** Pose, `vx`, `vy` from the state estimator (or the localization topic), `ax`, `ay` and the yaw rate from the
+  IMU, the wheel speed from `/vesc/odom`, the slip from both, exactly as in the training observation.
+- **Stops.** Speed 0 / steering 0 when an input is missing or older than `max_age` (0.1 s), a value is not finite, or the
+  car is more than `max_lateral_error` (1 m) from the raceline. The next valid step starts a new episode (history refilled).
+- **Gate.** The history restarts when the gate starts passing the command (`cmd_gate` `auto`, racestack `Autonomous`), so
+  the actions the car did not execute are not in it. MPPI dropped its reset on the racestack gate (d96f37b) because its
+  warm start made the command dip; if the RL command dips at engage too, set `gate_topic:=''` in `racestack.yaml`.
+
+## Known gaps
+
+- The node has run only against tests without ROS (`unicorn_rl/test`, below) and the rl-racing closed-loop tests;
+  it has not been launched on ROS 2 or on the car yet. First run: Gazebo with `state_source:=truth`, then `estimate`,
+  then the car on stands, then `speed_max:=1.0` on the track.
+- The vehicle constants of the training (`config/car.yaml` in rl-racing) were measured on the 2026-08 car. Since then
+  the VESC (`speed_to_erpm_gain` 4675), the IMU mount (backwards, upside down; the TF rotation handles the axes) and the
+  servo (re-seated 2026-11-30) changed. A wrong steering offset or speed gain is a reality gap the policy was not trained on.
+- ur-racestack runs its nodes in a container: the rl-racing checkout and torch must be visible there (mount and image
+  in ur-racestack, not done here).
+
+## Tests
+
+No ROS needed (numpy, torch, PyYAML, the rl-racing checkout):
+
+```bash
+RL_RACING=~/rl-racing python -m pytest src/unicorn-rl/unicorn_rl/test
+```
+
+They check the IMU mount rotation, the gate edge, the input checks and stops, the history restart, and drive a lap
+of `map_1127_1959` with a kinematic car through the node logic.

@@ -1,0 +1,34 @@
+"""RL controller as the Controller block of freshleesh/ur-racestack: state estimator + rl_node.
+
+    ros2 launch unicorn_rl racestack.launch.py map:=map_1127_1959 maps_root:=/work/unicorn-rs/cars/nuc14/maps
+
+Needs the stack's sensors, static TF, localization (/car_state/odom) and drive gate; UNICORN_WS points at this
+repository. The estimator reads unicorn_mppi/config/racestack.yaml (the same topics as for MPPI).
+"""
+import os
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+
+
+def generate_launch_description():
+    share = get_package_share_directory('unicorn_rl')
+    passed = ('map', 'maps_root', 'policy', 'rl_racing_root', 'speed_max', 'vehicle', 'overrides', 'estimator_overrides')
+    return LaunchDescription([
+        DeclareLaunchArgument('map', description='map folder with raceline/global_waypoints.json'),
+        DeclareLaunchArgument('maps_root', description='folder of map folders'),
+        DeclareLaunchArgument('policy', default_value=''),
+        DeclareLaunchArgument('rl_racing_root', default_value=''),
+        DeclareLaunchArgument('speed_max', default_value='1.0',
+                              description='[m/s] the drive gate\'s max_auto_speed, so the command is what the gate passes'),
+        DeclareLaunchArgument('vehicle', default_value='CAR'),
+        DeclareLaunchArgument('overrides', default_value=os.path.join(share, 'config', 'racestack.yaml')),
+        DeclareLaunchArgument('estimator_overrides', default_value=os.path.join(
+            get_package_share_directory('unicorn_mppi'), 'config', 'racestack.yaml')),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(share, 'launch', 'rl.launch.py')),
+            launch_arguments={name: LaunchConfiguration(name) for name in passed}.items()),
+    ])

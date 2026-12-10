@@ -1,0 +1,15 @@
+# rl_node defaults for this repository's stack (low_level + cmd_gate). racestack.yaml overrides the topics for ur-racestack.
+rl:
+  ros__parameters:
+    state_topic: /state_estimator/odom    # base_link pose in the raceline map frame + body twist (rl.launch.py sets it from state_source)
+    imu_topic: /microstrain/imu/data       # rotated into base_link with /tf_static; gives ax, ay and the yaw rate
+    wheel_topic: /vesc/odom                # twist.linear.x = wheel speed [m/s] (vesc_to_odom, vesc.yaml speed_to_erpm_gain)
+    command_topic: /drive
+    gate_topic: /cmd_gate/mode             # the policy history restarts when the gate turns to passing /drive
+    gate_engaged_prefix: auto
+    gate_latched: true
+    yaw_rate_source: imu                   # imu | state
+    max_age: 0.1                           # [s] older inputs stop the car
+    max_lateral_error: 1.0                 # [m] farther from the raceline stops the car
+    torch_threads: 1
+    diagnostics_rate: 10.0

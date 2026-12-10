@@ -1,0 +1,184 @@
+"""unicorn_rl.core without ROS: plain `python -m pytest src/unicorn-rl/unicorn_rl/test`.
+
+The control-loop tests need the rl-racing checkout ($RL_RACING, or ../rl-racing next to this repository)
+and torch; they are skipped otherwise.
+"""
+import math
+import os
+import pathlib
+import sys
+
+import pytest
+
+HERE = pathlib.Path(__file__).resolve()
+sys.path.insert(0, str(HERE.parents[1]))
+REPO = HERE.parents[4]
+MAP = 'map_1127_1959'
+
+from unicorn_rl import core  # noqa: E402
+
+
+def test_mount_rotation_backwards_imu():
+    R = core.quat_to_matrix(0.0, 0.0, 1.0, 0.0)  # yaw 180 deg (the MicroStrain is mounted backwards)
+    ax, ay, az = core.rotate(R, (1.0, 2.0, 9.81))
+    assert (ax, ay, az) == pytest.approx((-1.0, -2.0, 9.81))
+
+
+def test_mount_rotation_upside_down_keeps_gravity_up():
+    R = core.quat_to_matrix(1.0, 0.0, 0.0, 0.0)  # roll 180 deg
+    assert core.rotate(R, (0.0, 0.0, -9.81)) == pytest.approx((0.0, 0.0, 9.81))
+    assert core.rotate(R, (0.0, 0.0, 0.5))[2] == pytest.approx(-0.5)  # gyro z flips too
+
+
+def test_yaw_from_quat():
+    a = 2.3
+    assert core.yaw_from_quat(0.0, 0.0, math.sin(a / 2), math.cos(a / 2)) == pytest.approx(a)
+
+
+def test_gate_edge_fires_once_per_engage():
+    g = core.GateEdge('Autonomous')
+    assert [g.update(s) for s in ('Manual', 'Autonomous None', 'Autonomous None', 'Estop', 'Autonomous None')] \
+        == [False, True, False, False, True]
+
+
+def test_raceline_dir(tmp_path, monkeypatch):
+    (tmp_path / 'maps' / 'm' / 'raceline').mkdir(parents=True)
+    (tmp_path / 'maps' / 'm' / 'raceline' / 'global_waypoints.json').write_text('{}')
+    monkeypatch.setenv('UNICORN_WS', str(tmp_path))
+    assert core.raceline_dir('m') == str(tmp_path / 'maps' / 'm' / 'raceline')
+    with pytest.raises(RuntimeError):
+        core.raceline_dir('missing')
+
+
+def test_missing_rl_racing_is_a_clear_error(tmp_path):
+    with pytest.raises(RuntimeError, match='rl-racing checkout not found'):
+        core.add_rl_racing_to_path(str(tmp_path))
+
+
+# ── control loop with the real rl_racing.common.deploy ──────────────────────────────────────
+
+def _rl_racing_root():
+    for c in (os.environ.get('RL_RACING', ''), str(REPO.parent / 'rl-racing')):
+        if c and os.path.isfile(os.path.join(c, core.DEPLOY_MODULE)):
+            return c
+    return None
+
+
+@pytest.fixture(scope='module')
+def deploy():
+    root = _rl_racing_root()
+    if root is None:
+        pytest.skip('rl-racing checkout not found ($RL_RACING)')
+    pytest.importorskip('torch')
+    core.add_rl_racing_to_path(root)
+    from rl_racing.common import deploy as d
+    return d
+
+
+def _const_policy(deploy, steer=0.0, accel=0.3):
+    """Zero trunk: u = tanh(bias). A known policy to check the loop, not a trained one."""
+    import torch
+    from rl_racing.common.observation import ACTOR_OBS_SPEC, actor_obs_dim, symlog_mask
+    dim, h = actor_obs_dim(ACTOR_OBS_SPEC), 4
+    z = torch.zeros
+    actor = {'trunk.0.weight': z(h, dim), 'trunk.0.bias': z(h), 'trunk.2.weight': z(h, h), 'trunk.2.bias': z(h),
+             'mean_head.weight': z(2, h), 'mean_head.bias': torch.tensor([steer, accel]),
+             'log_std_head.weight': z(2, h), 'log_std_head.bias': torch.full((2,), -5.0)}
+    export = {'format': deploy.EXPORT_FORMAT, 'version': deploy.EXPORT_VERSION, 'actor': actor,
+              'feature_norm': False, 'log_std_min': -5.0, 'log_std_max': 2.0,
+              'scaler': {'running_mean': z(dim, dtype=torch.float64), 'running_variance': torch.ones(dim, dtype=torch.float64),
+                         'epsilon': 1e-8, 'clip_threshold': 5.0, 'symlog_mask': symlog_mask(ACTOR_OBS_SPEC)},
+              'weights': 'policy_ema', 'action': 'expected', 'steer_residual_enabled': True,
+              'constants': deploy.deploy_constants(), 'source': {}}
+    return deploy.PolicyRuntime(export)
+
+
+@pytest.fixture(scope='module')
+def ref(deploy):
+    from rl_racing.common.track_data import RefPath
+    return RefPath.from_waypoints_json(str(REPO / 'maps' / MAP / 'raceline'))
+
+
+def _loop(deploy, ref, **kw):
+    return core.ControlLoop(deploy.RlDriver(_const_policy(deploy), ref), deploy, **kw)
+
+
+def _on_raceline(ref, s=1.0, d=0.0):
+    from rl_racing.common.frenet import FrenetTrack
+    import torch
+    ft = FrenetTrack(ref, device='cpu')
+    p, psi = ft.point_at(torch.tensor([s]), torch.tensor([d]))
+    return float(p[0, 0]), float(p[0, 1]), float(psi[0])
+
+
+def test_loop_reports_missing_and_stale_inputs(deploy, ref):
+    loop = _loop(deploy, ref, speed_max=1.0)
+    assert loop.tick(0.0).reason == 'no_state'
+    x, y, yaw = _on_raceline(ref)
+    loop.set_state(core.State(x, y, yaw, 1.0, 0.0, 0.0), 0.0)
+    loop.set_imu(core.Imu(0.0, 0.0, 0.0), 0.0)
+    assert loop.tick(0.0).reason == 'no_wheel'
+    loop.set_wheel(1.0, 0.0)
+    c = loop.tick(0.05)
+    assert c.valid and 0.0 <= c.speed <= 1.0 + 1e-9
+    assert loop.tick(0.5).reason == 'stale_state'
+    assert loop.tick(0.5).speed == 0.0
+
+
+def test_loop_stops_off_track(deploy, ref):
+    loop = _loop(deploy, ref, max_lateral_error=0.5)
+    x, y, yaw = _on_raceline(ref, d=0.8)
+    loop.set_state(core.State(x, y, yaw, 1.0, 0.0, 0.0), 0.0)
+    loop.set_imu(core.Imu(0.0, 0.0, 0.0), 0.0)
+    loop.set_wheel(1.0, 0.0)
+    c = loop.tick(0.0)
+    assert not c.valid and c.reason == 'off_track' and c.speed == 0.0
+
+
+def test_loop_drives_a_lap_of_this_repos_map(deploy, ref):
+    """Kinematic car + first-order VESC speed loop and servo: PP base with u = (0, tanh 0.3) at speed_max 2."""
+    loop = _loop(deploy, ref, speed_max=2.0)
+    x, y, yaw = _on_raceline(ref)
+    v, delta, L, dt = 0.0, 0.0, 0.33, deploy.CONTROL_PERIOD_S
+    tau = loop.driver.tau
+    s_prev, s_total, max_d, t = None, 0.0, 0.0, 0.0
+    lap = ref.lap_length
+    while s_total < lap and t < 60.0:
+        r = v * math.tan(delta) / L
+        loop.set_state(core.State(x, y, yaw, v, 0.0, r), t)
+        loop.set_imu(core.Imu(0.0, v * r, r), t)
+        loop.set_wheel(v, t)
+        c = loop.tick(t)
+        assert c.valid, c.reason
+        s = loop.last['s']
+        if s_prev is not None:
+            s_total += (s - s_prev + 0.5 * lap) % lap - 0.5 * lap
+        s_prev, max_d = s, max(max_d, abs(loop.last['d']))
+        delta += (c.steer - delta) * dt / 0.06
+        v += (c.speed - v) * dt / tau
+        x, y, yaw = x + v * math.cos(yaw) * dt, y + v * math.sin(yaw) * dt, yaw + v * math.tan(delta) / L * dt
+        t += dt
+    assert s_total >= lap, f'{s_total:.1f} of {lap:.1f} m in {t:.0f} s'
+    assert max_d < 0.15
+
+
+def test_loop_refills_history_after_a_stop(deploy, ref):
+    """A stop (stale input) and then valid input again is an episode start: the driver resets once."""
+    loop = _loop(deploy, ref, speed_max=1.0)
+    resets = []
+    real_reset = loop.driver.reset
+    loop.driver.reset = lambda: (resets.append(1), real_reset())
+    x, y, yaw = _on_raceline(ref)
+
+    def feed(t):
+        loop.set_state(core.State(x, y, yaw, 1.0, 0.0, 0.0), t)
+        loop.set_imu(core.Imu(0.0, 0.0, 0.0), t)
+        loop.set_wheel(1.0, t)
+
+    feed(0.0)
+    assert loop.tick(0.0).valid and loop.tick(0.02).valid
+    assert len(resets) == 1
+    assert loop.tick(1.0).reason == 'stale_state'
+    feed(1.0)
+    assert loop.tick(1.0).valid
+    assert len(resets) == 2

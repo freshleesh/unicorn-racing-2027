@@ -1,0 +1,160 @@
+"""rl_node: the trained residual-RL policy (rl-racing) as a controller of this stack.
+
+Every CONTROL_PERIOD_S (0.02 s, the training control rate) it builds the 455-dim observation from the state
+estimate, the IMU and the wheel speed with `rl_racing.common.deploy`, runs the exported policy, composes
+Pure Pursuit + residual into a steering angle and an acceleration, and turns the acceleration into a speed
+command the VESC speed loop follows (v = v_wheel + tau * a). Output: AckermannDriveStamped on
+`command_topic` (`/drive` -> cmd_gate, or the racestack drive gate's input).
+
+Inputs that are missing or older than `max_age`, a car farther than `max_lateral_error` from the raceline,
+or any non-finite value give speed 0 / steering 0 and a reason on /rl/diagnostics.
+"""
+from __future__ import annotations
+
+import json
+import math
+
+import rclpy
+from ackermann_msgs.msg import AckermannDriveStamped
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from rclpy.time import Time
+from sensor_msgs.msg import Imu as ImuMsg
+from std_msgs.msg import Empty, String
+from tf2_ros import Buffer, TransformException, TransformListener
+
+from unicorn_rl import core
+
+
+class RlNode(Node):
+    def __init__(self):
+        super().__init__('rl')
+        p = self.declare_parameter
+        root = core.add_rl_racing_to_path(p('rl_racing_root', '').value)
+        import torch
+
+        from rl_racing.common import deploy
+        from rl_racing.common.track_data import RefPath
+
+        torch.set_num_threads(int(p('torch_threads', 1).value))
+        policy_path = p('policy', '').value or core.default_policy_path()
+        action = p('action', '').value or None
+        policy = deploy.PolicyRuntime.load(policy_path, action=action)
+        folder = core.raceline_dir(p('map', '').value, p('maps_root', '').value)
+        ref = RefPath.from_waypoints_json(folder)
+        self.loop = core.ControlLoop(
+            deploy.RlDriver(policy, ref), deploy,
+            max_age=float(p('max_age', 0.1).value),
+            speed_max=float(p('speed_max', 1.0).value),
+            max_lateral_error=float(p('max_lateral_error', 1.0).value),
+            yaw_rate_source=p('yaw_rate_source', 'imu').value)
+        self.base_frame = p('base_frame', 'base_link').value
+        self.imu_mount = None
+
+        src = policy.info or {}
+        self.get_logger().info(
+            f'rl-racing {root}; policy {policy_path} (action {policy.action}, '
+            f'checkpoint {src.get("checkpoint", "?")}, trained on {src.get("train_map", "?")}); '
+            f'raceline {folder} ({ref.lap_length:.1f} m); speed_max {self.loop.speed_max} m/s')
+
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.pub = self.create_publisher(AckermannDriveStamped, p('command_topic', '/drive').value, 10)
+        self.diag_pub = self.create_publisher(String, '/rl/diagnostics', 10)
+        self.create_subscription(Odometry, p('state_topic', '/state_estimator/odom').value, self.on_state,
+                                 qos_profile_sensor_data)
+        self.create_subscription(ImuMsg, p('imu_topic', '/microstrain/imu/data').value, self.on_imu,
+                                 qos_profile_sensor_data)
+        self.create_subscription(Odometry, p('wheel_topic', '/vesc/odom').value, self.on_wheel,
+                                 qos_profile_sensor_data)
+        self.create_subscription(Empty, '/rl/reset', lambda _m: self.loop.reset(), 10)
+        gate_topic = p('gate_topic', '/cmd_gate/mode').value
+        self.gate = core.GateEdge(p('gate_engaged_prefix', 'auto').value)
+        if gate_topic:
+            latched = bool(p('gate_latched', True).value)
+            qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                             durability=DurabilityPolicy.TRANSIENT_LOCAL if latched else DurabilityPolicy.VOLATILE)
+            self.create_subscription(String, gate_topic, self.on_gate, qos)
+
+        self.create_timer(deploy.CONTROL_PERIOD_S, self.tick)
+        self.create_timer(1.0 / float(p('diagnostics_rate', 10.0).value), self.publish_diagnostics)
+        self.last_cmd = None
+
+    def now(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    def on_state(self, m: Odometry):
+        q = m.pose.pose.orientation
+        t = m.twist.twist
+        self.loop.set_state(core.State(m.pose.pose.position.x, m.pose.pose.position.y,
+                                       core.yaw_from_quat(q.x, q.y, q.z, q.w),
+                                       t.linear.x, t.linear.y, t.angular.z), self.now())
+
+    def on_imu(self, m: ImuMsg):
+        if self.imu_mount is None:
+            try:
+                tf = self.tf_buffer.lookup_transform(self.base_frame, m.header.frame_id, Time())
+            except TransformException as e:
+                self.get_logger().warn(f'IMU mount {self.base_frame} <- {m.header.frame_id}: {e}',
+                                       throttle_duration_sec=2.0)
+                return
+            r = tf.transform.rotation
+            self.imu_mount = core.quat_to_matrix(r.x, r.y, r.z, r.w)
+        a = core.rotate(self.imu_mount, (m.linear_acceleration.x, m.linear_acceleration.y, m.linear_acceleration.z))
+        w = core.rotate(self.imu_mount, (m.angular_velocity.x, m.angular_velocity.y, m.angular_velocity.z))
+        self.loop.set_imu(core.Imu(a[0], a[1], w[2]), self.now())
+
+    def on_wheel(self, m: Odometry):
+        self.loop.set_wheel(m.twist.twist.linear.x, self.now())
+
+    def on_gate(self, m: String):
+        if self.gate.update(m.data):
+            self.get_logger().info(f'gate engaged ({m.data!r}): policy history restarts')
+            self.loop.reset()
+
+    def tick(self):
+        try:
+            cmd = self.loop.tick(self.now())
+        except Exception as e:  # never leave the car on the last command
+            self.get_logger().error(f'control step failed: {e!r}', throttle_duration_sec=1.0)
+            cmd = core.Command(*core.STOP, valid=False, reason='error')
+            self.loop.last = {'reason': 'error'}
+            self.loop.reset()
+        out = AckermannDriveStamped()
+        out.header.stamp = self.get_clock().now().to_msg()
+        out.header.frame_id = self.base_frame
+        out.drive.speed = float(cmd.speed)
+        out.drive.steering_angle = float(cmd.steer)
+        out.drive.acceleration = float(cmd.accel)
+        self.pub.publish(out)
+        self.last_cmd = cmd
+
+    def publish_diagnostics(self):
+        d = dict(self.loop.last)
+        d.update(valid=bool(self.last_cmd and self.last_cmd.valid), engaged=self.gate.engaged,
+                 solve_ms_max=round(self.loop.solve_ms_max, 2))
+        for k, v in list(d.items()):
+            if isinstance(v, float):
+                d[k] = round(v, 4) if math.isfinite(v) else None
+            elif isinstance(v, list):
+                d[k] = [round(x, 4) for x in v]
+        self.diag_pub.publish(String(data=json.dumps(d)))
+
+
+def main():
+    rclpy.init()
+    node = RlNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        out = AckermannDriveStamped()
+        node.pub.publish(out)  # one last zero command; the gates time out anyway
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

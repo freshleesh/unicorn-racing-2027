@@ -1,0 +1,9 @@
+# Overrides for freshleesh/ur-racestack (cars/nuc14), loaded after rl.yaml by racestack.launch.py.
+# The state estimator gets unicorn_mppi/config/racestack.yaml (same topics as for MPPI).
+rl:
+  ros__parameters:
+    imu_topic: /imu/data
+    command_topic: /vesc/high_level/ackermann_cmd
+    gate_topic: /drive_gate/state
+    gate_engaged_prefix: Autonomous
+    gate_latched: false

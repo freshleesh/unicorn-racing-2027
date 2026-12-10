@@ -76,6 +76,19 @@ profiles:
       - {name: map, type: map, required: true, need: "raceline/raceline.csv"}
       - {name: vehicle, type: name, default: "CAR"}
       - {name: speed_scale, type: float, default: "0.3", min: 0.0, max: 1.0}   # x raceline speed
+  rl:
+    label: "Controller (RL residual, raceline) on locest"
+    # state estimator + RL policy (unicorn_rl), output /drive -> cmd_gate. Needs a localization (/locest/odometry),
+    # the rl-racing checkout ($RL_RACING or ~/rl-racing) and src/unicorn-rl/policy/policy.pt (src/unicorn-rl/README.md)
+    cmd: "ros2 launch unicorn_rl rl.launch.py map:={map} vehicle:={vehicle} speed_max:={speed_max}"
+    detect: [rl.launch.py]
+    group: ff
+    requires: [low_level]
+    requires_any: [locest_curve, locest_simple]
+    args:
+      - {name: map, type: map, required: true, need: "raceline/global_waypoints.json"}
+      - {name: vehicle, type: name, default: "CAR"}   # state estimator config
+      - {name: speed_max, type: float, default: "1.0", min: 0.0, max: 8.0}   # [m/s] cap on the speed command
   record:
     label: "Bag record"
     cmd: "mkdir -p {dir} && exec ros2 bag record -s mcap -o {dir}/{name} -a"   # all topics (2026-11-27)

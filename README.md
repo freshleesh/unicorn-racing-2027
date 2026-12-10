@@ -26,3 +26,9 @@ Static TFs: `src/unicorn_bringup/config/sensors_tf.yaml` (calibration notes insi
 Launch args: `use_vesc`, `use_gl5`, `use_mid360`, `use_microstrain` (all default true).
 
 Third-party sources under `src/drivers`: see `src/drivers/VENDORED.md`.
+
+## RL controller (`src/unicorn-rl`, branch `rl-stack`)
+
+Residual RL policy from `nhg0209/rl-racing` on the raceline (Pure Pursuit base + SAC residual), output `/drive`.
+Manager profile `rl`, or `ros2 launch unicorn_rl rl.launch.py map:=<map> speed_max:=1.0`.
+Needs the rl-racing checkout and torch in the env, and an exported `policy.pt`: see `src/unicorn-rl/README.md`.
