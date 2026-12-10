@@ -84,13 +84,15 @@ def yaw_from_quat(x: float, y: float, z: float, w: float) -> float:
 
 @dataclass
 class State:
-    """Localization / estimator output: base_link (rear axle) pose in the raceline map frame, body twist."""
+    """Localization / estimator output: base_link (rear axle) pose in the raceline map frame, body twist.
+    `stamp` is the message's header time [s] (NaN if unknown); only the run log uses it."""
     x: float
     y: float
     yaw: float
     vx: float
     vy: float
     yaw_rate: float
+    stamp: float = math.nan
 
 
 @dataclass
@@ -134,10 +136,13 @@ class ControlLoop:
     on the node clock. Any stale or missing input, a non-finite value, or the car farther than
     `max_lateral_error` from the raceline gives speed 0 / steering 0 and refills the policy history
     on the next valid tick (an episode start, as in training).
+
+    `recorder` (optional, `rl_racing.common.runlog.RunLogWriter`) gets one row per tick that had a full
+    measurement: what was measured, what the policy asked for and what was actually sent.
     """
 
     def __init__(self, driver, deploy, *, max_age: float = 0.1, speed_max: float = math.inf,
-                 max_lateral_error: float = 1.0, yaw_rate_source: str = 'imu'):
+                 max_lateral_error: float = 1.0, yaw_rate_source: str = 'imu', recorder=None):
         if yaw_rate_source not in ('imu', 'state'):
             raise ValueError(f'yaw_rate_source {yaw_rate_source!r} (imu | state)')
         self.driver = driver
@@ -151,6 +156,7 @@ class ControlLoop:
         self.last = {}
         self.solve_ms_max = 0.0
         self._was_valid = False
+        self.recorder = recorder
 
     def set_state(self, s: State, t: float):
         self.state, self.t_state = s, t
@@ -184,6 +190,16 @@ class ControlLoop:
         self.last = {'reason': reason}
         return Command(*STOP, valid=False, reason=reason)
 
+    def _record(self, now: float, m, out, cmd: Command) -> Command:
+        if self.recorder is not None:
+            self.recorder.record(now, self.state.stamp, m, out, cmd.valid, cmd.reason, sent=(cmd.speed, cmd.steer))
+        return cmd
+
+    def close(self):
+        """Write what the recorder still holds (call on shutdown)."""
+        if self.recorder is not None:
+            self.recorder.close()
+
     def tick(self, now: float) -> Command:
         problem = self._input_problem(now)
         if problem:
@@ -198,9 +214,9 @@ class ControlLoop:
         solve_ms = 1e3 * (time.perf_counter() - t0)
         self.solve_ms_max = max(self.solve_ms_max, solve_ms)
         if abs(out['d']) > self.max_lateral_error:
-            return self._stop('off_track')
+            return self._record(now, m, out, self._stop('off_track'))
         if not all(math.isfinite(out[k]) for k in ('speed', 'steer', 'accel')):
-            return self._stop('nonfinite_output')
+            return self._record(now, m, None, self._stop('nonfinite_output'))
         self._was_valid = True
         self.last = {**out, 'reason': '', 'vx': m.vx, 'v_wheel': m.v_wheel, 'solve_ms': solve_ms}
-        return Command(out['speed'], out['steer'], out['accel'], valid=True, reason='')
+        return self._record(now, m, out, Command(out['speed'], out['steer'], out['accel'], valid=True, reason=''))

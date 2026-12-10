@@ -8,11 +8,18 @@ command the VESC speed loop follows (v = v_wheel + tau * a). Output: AckermannDr
 
 Inputs that are missing or older than `max_age`, a car farther than `max_lateral_error` from the raceline,
 or any non-finite value give speed 0 / steering 0 and a reason on /rl/diagnostics.
+
+For fine-tuning the policy to this car (rl-racing `docs/sim2real.md`):
+  record:=<dir>        one row per tick into <dir>/<policy>_<time>_NNNN.npz (rl_racing.common.runlog)
+  explore_sigma:=0.05  time-correlated noise added to the policy output u while recording (0 = off)
+  adapter:=false       run a fine-tuned export without its adapter (the base policy), for A/B runs
 """
 from __future__ import annotations
 
 import json
 import math
+import os
+import time
 
 import rclpy
 from ackermann_msgs.msg import AckermannDriveStamped
@@ -41,15 +48,40 @@ class RlNode(Node):
         policy_name = p('policy', '').value
         policy_path = core.resolve_policy(policy_name)
         action = p('action', '').value or None
-        policy = deploy.PolicyRuntime.load(policy_path, action=action)
-        folder = core.raceline_dir(p('map', '').value, p('maps_root', '').value)
+        policy = deploy.PolicyRuntime.load(policy_path, action=action, use_adapter=bool(p('adapter', True).value))
+        map_name = p('map', '').value
+        folder = core.raceline_dir(map_name, p('maps_root', '').value)
         ref = RefPath.from_waypoints_json(folder)
+        sigma = float(p('explore_sigma', 0.0).value)
+        sigma_accel = float(p('explore_sigma_accel', -1.0).value)
+        explore = deploy.ExplorationNoise(sigma=(sigma, sigma if sigma_accel < 0 else sigma_accel),
+                                          tau=float(p('explore_tau', 0.2).value),
+                                          seed=int(p('explore_seed', 0).value))
+        driver = deploy.RlDriver(policy, ref, explore=explore)
+        speed_max = float(p('speed_max', 1.0).value)
+        recorder = None
+        record_dir = p('record', '').value
+        if record_dir:
+            from rl_racing.common import runlog
+            sim_time = bool(self.get_parameter('use_sim_time').value)
+            meta = {'source': 'gazebo' if sim_time else 'car', 'map': map_name, 'policy': policy_name,
+                    'policy_path': policy_path, 'policy_info': policy.info,
+                    'adapter': {'in_file': policy.has_adapter, 'active': policy.adapter_active},
+                    'action': policy.action, 'speed_max': speed_max, 'tau': driver.tau,
+                    'explore': {'sigma': explore.sigma.tolist(), 'tau': explore.tau, 'seed': explore.seed},
+                    'yaw_rate_source': p('yaw_rate_source', 'imu').value,
+                    'state_topic': p('state_topic', '/state_estimator/odom').value,
+                    'constants': deploy.deploy_constants(), 'started': time.strftime('%Y-%m-%dT%H:%M:%S')}
+            prefix = f'{policy_name or "policy"}_{time.strftime("%Y%m%d_%H%M%S")}'
+            chunk = max(1, round(float(p('record_chunk_s', 30.0).value) / deploy.CONTROL_PERIOD_S))
+            recorder = runlog.RunLogWriter(os.path.expanduser(record_dir), prefix, meta, chunk_rows=chunk)
         self.loop = core.ControlLoop(
-            deploy.RlDriver(policy, ref), deploy,
+            driver, deploy,
             max_age=float(p('max_age', 0.1).value),
-            speed_max=float(p('speed_max', 1.0).value),
+            speed_max=speed_max,
             max_lateral_error=float(p('max_lateral_error', 1.0).value),
-            yaw_rate_source=p('yaw_rate_source', 'imu').value)
+            yaw_rate_source=p('yaw_rate_source', 'imu').value,
+            recorder=recorder)
         self.base_frame = p('base_frame', 'base_link').value
         self.imu_mount = None
 
@@ -64,6 +96,12 @@ class RlNode(Node):
             f'{picked.get("picked", "?")}, e0 {src.get("reward_e0_m", "?")} m, action {policy.action}, '
             f'checkpoint {str(src.get("checkpoint_sha256", "?"))[:12]}); '
             f'raceline {folder} ({ref.lap_length:.1f} m); speed_max {self.loop.speed_max} m/s')
+        if policy.has_adapter:
+            self.get_logger().info(f'fine-tuned policy: adapter {"ON" if policy.adapter_active else "OFF (base only)"}')
+        if explore.enabled:
+            self.get_logger().warn(f'exploration noise on u: sigma {explore.sigma.tolist()}, tau {explore.tau} s')
+        if recorder is not None:
+            self.get_logger().info(f'recording to {recorder.folder}/{recorder.prefix}_NNNN.npz')
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -94,9 +132,11 @@ class RlNode(Node):
     def on_state(self, m: Odometry):
         q = m.pose.pose.orientation
         t = m.twist.twist
+        stamp = m.header.stamp.sec + 1e-9 * m.header.stamp.nanosec
         self.loop.set_state(core.State(m.pose.pose.position.x, m.pose.pose.position.y,
                                        core.yaw_from_quat(q.x, q.y, q.z, q.w),
-                                       t.linear.x, t.linear.y, t.angular.z), self.now())
+                                       t.linear.x, t.linear.y, t.angular.z,
+                                       stamp=stamp if stamp > 0.0 else math.nan), self.now())
 
     def on_imu(self, m: ImuMsg):
         if self.imu_mount is None:
@@ -141,6 +181,8 @@ class RlNode(Node):
         d = dict(self.loop.last)
         d.update(policy=self.policy_name, valid=bool(self.last_cmd and self.last_cmd.valid), engaged=self.gate.engaged,
                  solve_ms_max=round(self.loop.solve_ms_max, 2))
+        if self.loop.recorder is not None:
+            d['recorded_rows'] = self.loop.recorder.total_rows
         for k, v in list(d.items()):
             if isinstance(v, float):
                 d[k] = round(v, 4) if math.isfinite(v) else None
@@ -157,8 +199,11 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        out = AckermannDriveStamped()
-        node.pub.publish(out)  # one last zero command; the gates time out anyway
+        node.loop.close()  # first: the run log must not depend on the context still being up
+        try:
+            node.pub.publish(AckermannDriveStamped())  # one last zero command; the gates time out anyway
+        except Exception:  # context already shut down by the launch
+            pass
         node.destroy_node()
         rclpy.try_shutdown()
 

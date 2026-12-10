@@ -201,3 +201,29 @@ def test_loop_refills_history_after_a_stop(deploy, ref):
     feed(1.0)
     assert loop.tick(1.0).valid
     assert len(resets) == 2
+
+
+def test_loop_records_what_it_measured_asked_and_sent(deploy, ref, tmp_path):
+    """record:=<dir>: one row per tick with a measurement; a stop is a row with valid False and 0 sent."""
+    from rl_racing.common import runlog
+    w = runlog.RunLogWriter(str(tmp_path), 'run', {'source': 'test'}, chunk_rows=2)
+    loop = _loop(deploy, ref, speed_max=1.0, max_lateral_error=0.5, recorder=w)
+    x, y, yaw = _on_raceline(ref)
+    assert loop.tick(0.0).reason == 'no_state'  # nothing measured: no row
+    for i in range(3):
+        loop.set_state(core.State(x, y, yaw, 1.0, 0.0, 0.0, stamp=10.0 + 0.02 * i), 0.02 * i)
+        loop.set_imu(core.Imu(0.0, 0.0, 0.0), 0.02 * i)
+        loop.set_wheel(1.0, 0.02 * i)
+        assert loop.tick(0.02 * i).valid
+    xo, yo, yawo = _on_raceline(ref, d=0.8)
+    loop.set_state(core.State(xo, yo, yawo, 1.0, 0.0, 0.0, stamp=10.06), 0.06)
+    assert loop.tick(0.06).reason == 'off_track'
+    loop.close()
+    (a, meta), = runlog.load_runlogs(str(tmp_path))
+    assert meta['source'] == 'test'
+    assert a['valid'].tolist() == [True, True, True, False]
+    assert a['reason'].tolist() == ['', '', '', 'off_track']
+    assert a['stamp'].tolist() == pytest.approx([10.0, 10.02, 10.04, 10.06])
+    assert (a['speed'][3], a['steer'][3]) == (0.0, 0.0)
+    assert math.isfinite(a['accel'][3])  # what the policy asked for is kept, the car got 0
+    assert all(0.0 < v <= 1.0 + 1e-9 for v in a['speed'][:3])
