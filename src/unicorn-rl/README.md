@@ -100,6 +100,9 @@ ros2 topic echo /rl/diagnostics
 | `speed_max` | 1.0 | [m/s] Cap on the speed command. Start low; the policy was trained for the full speed range. |
 | `state_source` | `estimate` | `estimate`: start the state estimator (`/state_estimator/odom`), `truth`: `/sim/odom_truth`, `topic`: `state_topic:=`. |
 | `vehicle`, `surface`, `apply_delay` | `CAR`, `default`, 0.02 | State estimator arguments, as for MPPI. |
+| `record` | | Folder for run logs: one row per tick (state, policy command, sent command) in `<policy>_<time>_NNNN.npz`, every 30 s. Data for fine-tuning (below). |
+| `explore_sigma` | 0.0 | Time-correlated noise on the policy output `u` (OU, tau 0.2 s), to spread the recorded states. 0 = off. |
+| `adapter` | `true` | `false`: run a fine-tuned policy file without its adapter (the base policy it was tuned from), for A/B runs. |
 | `overrides`, `params` | | Extra parameter files for the node (and the estimator). |
 
 Node parameters are in `config/rl.yaml` (old stack) and `config/racestack.yaml` (topics for ur-racestack).
@@ -115,6 +118,34 @@ Topics of the node:
 | `/rl/reset` | `Empty` (in) | Restart the policy history. |
 | `command_topic` | `AckermannDriveStamped` (out) | 50 Hz. |
 | `/rl/diagnostics` | `String` (out) | JSON: residuals, `kappa_pp`, `s`, `d`, `e_psi`, stop reason, step time. |
+
+## Fine-tuning to this simulator or car
+
+Isaac and Gazebo (and Gazebo and the car) move the car differently. rl-racing closes part of that gap in the
+simulator it trains in: it fits a residual dynamics model (body accelerations, Gazebo/car minus Isaac) from run logs
+of this node, injects it into Isaac, and fine-tunes a small adapter on top of the frozen policy. The procedure,
+with the commands on the GPU server, is in rl-racing `docs/sim2real.md`. The parts on this side:
+
+1. Record with the current policy, with and without exploration noise. In Gazebo use `state_source:=truth`, and a
+   `speed_max` above the policy's speeds (a clipped speed command would be learned as dynamics):
+
+   ```bash
+   ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33 rl_racing_root:=$HOME/work/rl-racing use_sim_time:=true state_source:=truth speed_max:=12 record:=$HOME/rl_logs/gz/clean
+   ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33 rl_racing_root:=$HOME/work/rl-racing use_sim_time:=true state_source:=truth speed_max:=12 record:=$HOME/rl_logs/gz/explore explore_sigma:=0.1
+   ```
+
+2. The fine-tuned export (`e0_0.33_gz.pt`, export version 2) holds the base policy and the adapter. It needs an
+   rl-racing checkout with the matching `rl_racing/common/deploy.py` (pull rl-racing). Compare it with and without
+   the adapter, same conditions, no noise:
+
+   ```bash
+   ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33_gz rl_racing_root:=$HOME/work/rl-racing use_sim_time:=true state_source:=truth speed_max:=12 record:=$HOME/rl_logs/eval/adapter
+   ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33_gz adapter:=false rl_racing_root:=$HOME/work/rl-racing use_sim_time:=true state_source:=truth speed_max:=12 record:=$HOME/rl_logs/eval/base
+   python ~/work/rl-racing/scripts/sim2real/compare_runs.py ~/rl_logs/eval --per-run
+   ```
+
+A row is written for every tick the node had all inputs: `valid` ticks with the policy command, stops (`off_track`)
+with the measurement and the zero command that was sent. `/rl/diagnostics` shows `recorded_rows`.
 
 ## How the policy is mapped onto this car
 
@@ -136,9 +167,9 @@ Topics of the node:
 
 ## Known gaps
 
-- The node has run only against tests without ROS (`unicorn_rl/test`, below) and the rl-racing closed-loop tests;
-  it has not been launched on ROS 2 or on the car yet. First run: Gazebo with `state_source:=truth`, then `estimate`,
-  then the car on stands, then `speed_max:=1.0` on the track.
+- The node drives in Gazebo (`state_source:=truth`, on a laptop). It has not run on the car yet. Next: Gazebo with
+  `state_source:=estimate`, then the car on stands, then `speed_max:=1.0` on the track. Recording, exploration noise and
+  adapter files are tested without ROS only.
 - The vehicle constants of the training (`config/car.yaml` in rl-racing) were measured on the 2026-08 car. Since then
   the VESC (`speed_to_erpm_gain` 4675), the IMU mount (backwards, upside down; the TF rotation handles the axes) and the
   servo (re-seated 2026-11-30) changed. A wrong steering offset or speed gain is a reality gap the policy was not trained on.
