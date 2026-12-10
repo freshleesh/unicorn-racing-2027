@@ -18,12 +18,17 @@ against (`tests/test_deploy.py` there). A policy file carries the constants it w
 ## Setup (once per car)
 
 ```bash
-git clone -b dev https://github.com/nhg0209/rl-racing ~/rl-racing      # or set $RL_RACING / rl_racing_root:=
-conda activate unicorn && pip install torch numpy pyyaml              # CPU torch is enough: about 2 ms per step
+cd ~/unicorn_ws && git status && git fetch origin rl-stack && git checkout rl-stack   # mppi-stack + unicorn-rl
+git clone -b dev https://github.com/nhg0209/rl-racing ~/rl-racing   # or set $RL_RACING / rl_racing_root:=
+source ~/unicorn_ws/unicorn.sh && pip install torch --index-url https://download.pytorch.org/whl/cpu
 cbuild unicorn_rl
 ```
 
-The node never imports Isaac Lab or skrl: `rl_racing.common` needs numpy, torch and PyYAML only.
+rl-racing is a private repository: the clone asks for a GitHub user and a token (or `gh auth login` first);
+without GitHub access on the car, clone it on the laptop and `rsync -a --exclude .git rl-racing/ unicorn-car:rl-racing/`.
+The checkout must contain `rl_racing/common/deploy.py`. The node never imports Isaac Lab or skrl:
+`rl_racing.common` needs numpy, torch and PyYAML; numpy and PyYAML come with the `unicorn` env, and the CPU-only
+torch wheel is enough (about 2 ms per step) and leaves numpy alone.
 
 ## Policy file
 
@@ -47,8 +52,15 @@ conditions (higher first), then the mean lap time over the maps every candidate 
 action (the fixed-policy convention of the rl-racing evaluation), checks itself against the skrl model on random
 observations, and writes `<name>.json` next to the `.pt` (source run, checkpoint hash, git, car.yaml hash, ranking).
 
-Copy the `.pt` and `.json` files to `src/unicorn-rl/policy/` on the car. The file name is the policy name: `policy:=e0_0.6`
-loads `src/unicorn-rl/policy/e0_0.6.pt`; `policy:=<path>.pt` loads any file.
+Copy the `.pt` and `.json` files to `src/unicorn-rl/policy/` on the car, through the laptop
+(`<server>` is the ssh name of the GPU server; the container's `/workspace` is `~/rl-racing` there):
+
+```bash
+mkdir -p ~/rl_policy && scp '<server>:rl-racing/build/export/e0_0.*' ~/rl_policy/
+scp ~/rl_policy/e0_0.* unicorn-car:unicorn_ws/src/unicorn-rl/policy/
+```
+
+The file name is the policy name: `policy:=e0_0.6` loads `src/unicorn-rl/policy/e0_0.6.pt`; `policy:=<path>.pt` loads any file.
 
 ## Run
 
