@@ -15,20 +15,26 @@ The node keeps no copy of the observation layout, the normalisation or the actio
 against (`tests/test_deploy.py` there). A policy file carries the constants it was trained with (obs spec hash, `b_kappa`,
 `a_max`, steering limit, wheelbase) and the node refuses one that does not match the checkout.
 
-## Setup (once per car)
+## Setup (laptop / PC with Gazebo)
+
+The workspace is wherever it is cloned (`unicorn.sh` sets `UNICORN_WS` to its own folder); it needs the conda env
+`unicorn` (RoboStack Jazzy, with Gazebo for `src/sim-gazebo`).
 
 ```bash
-cd ~/unicorn_ws && git status && git fetch origin rl-stack && git checkout rl-stack   # mppi-stack + unicorn-rl
-git clone -b dev https://github.com/nhg0209/rl-racing ~/rl-racing   # or set $RL_RACING / rl_racing_root:=
-source ~/unicorn_ws/unicorn.sh && pip install torch --index-url https://download.pytorch.org/whl/cpu
-cbuild unicorn_rl
+git clone -b rl-stack https://github.com/freshleesh/unicorn-racing-2027 ~/work/unicorn-racing-2027
+source ~/work/unicorn-racing-2027/unicorn.sh
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+cbuild unicorn_gz_bringup unicorn_rl
 ```
 
-rl-racing is a private repository: the clone asks for a GitHub user and a token (or `gh auth login` first);
-without GitHub access on the car, clone it on the laptop and `rsync -a --exclude .git rl-racing/ unicorn-car:rl-racing/`.
-The checkout must contain `rl_racing/common/deploy.py`. The node never imports Isaac Lab or skrl:
+The rl-racing checkout (private repository) must contain `rl_racing/common/deploy.py`; give it with
+`rl_racing_root:=<path>` or `$RL_RACING` (default `~/rl-racing`). The node never imports Isaac Lab or skrl:
 `rl_racing.common` needs numpy, torch and PyYAML; numpy and PyYAML come with the `unicorn` env, and the CPU-only
 torch wheel is enough (about 2 ms per step) and leaves numpy alone.
+
+On the car (nuc14) the stack runs in ur-racestack's container (`cars/nuc14/ur_pit.sh`, `build_ours.sh`), which
+builds only `src/unicorn-mppi` of the `~/unicorn_2027` checkout, mounts no rl-racing checkout and has no torch:
+the RL block there needs changes in ur-racestack (not done).
 
 ## Policy file
 
@@ -52,12 +58,11 @@ conditions (higher first), then the mean lap time over the maps every candidate 
 action (the fixed-policy convention of the rl-racing evaluation), checks itself against the skrl model on random
 observations, and writes `<name>.json` next to the `.pt` (source run, checkpoint hash, git, car.yaml hash, ranking).
 
-Copy the `.pt` and `.json` files to `src/unicorn-rl/policy/` on the car, through the laptop
-(`<server>` is the ssh name of the GPU server; the container's `/workspace` is `~/rl-racing` there):
+Copy the `.pt` and `.json` files to `src/unicorn-rl/policy/` of the workspace (`<server>` is the ssh name of the GPU
+server; the container's `/workspace` is `~/rl-racing` there):
 
 ```bash
-mkdir -p ~/rl_policy && scp '<server>:rl-racing/build/export/e0_0.*' ~/rl_policy/
-scp ~/rl_policy/e0_0.* unicorn-car:unicorn_ws/src/unicorn-rl/policy/
+scp '<server>:rl-racing/build/export/e0_0.*' ~/work/unicorn-racing-2027/src/unicorn-rl/policy/
 ```
 
 The file name is the policy name: `policy:=e0_0.6` loads `src/unicorn-rl/policy/e0_0.6.pt`; `policy:=<path>.pt` loads any file.
@@ -76,12 +81,16 @@ ur-racestack (`/car_state/odom`, `/imu/data`, output `/vesc/high_level/ackermann
 ros2 launch unicorn_rl racestack.launch.py map:=map_1127_1959 speed_max:=1.0
 ```
 
-Gazebo (`src/sim-gazebo`; start `bringup.launch.py` first, as for MPPI):
+Gazebo (`src/sim-gazebo`), each terminal after `source unicorn.sh && source src/sim-gazebo/sim_env.sh`:
 
 ```bash
-ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 vehicle:=SIM use_sim_time:=true state_source:=estimate
-ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 use_sim_time:=true state_source:=truth   # true state
+ros2 launch unicorn_gz_bringup bringup.launch.py map:=map_1127_1959 rviz:=true
+ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33 rl_racing_root:=$HOME/work/rl-racing use_sim_time:=true state_source:=truth
+ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33 rl_racing_root:=$HOME/work/rl-racing use_sim_time:=true state_source:=estimate vehicle:=SIM
+ros2 topic echo /rl/diagnostics
 ```
+
+`truth` drives on the simulator's true state, `estimate` on the state estimator over the emulated localization.
 
 | Argument | Default | Meaning |
 |---|---|---|
