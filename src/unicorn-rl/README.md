@@ -167,12 +167,19 @@ at least three laps each):
 ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33 use_sim_time:=true state_source:=truth speed_max:=12 record:=$HOME/rl_logs/trim/off trim_save:=$HOME/trims/gz_from_off.json
 python ~/rl-racing/scripts/sim2real/estimate_trims.py ~/rl_logs/trim/off --out ~/trims/gazebo.json
 ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33 use_sim_time:=true state_source:=truth speed_max:=12 record:=$HOME/rl_logs/trim/fixed trim:=fixed trim_file:=$HOME/trims/gazebo.json
-ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33 use_sim_time:=true state_source:=truth speed_max:=12 record:=$HOME/rl_logs/trim/online trim:=online trim_save:=$HOME/trims/gz_online.json
+ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33 use_sim_time:=true state_source:=truth speed_max:=12 record:=$HOME/rl_logs/trim/online trim:=online trim_file:=$HOME/trims/gazebo.json trim_save:=$HOME/trims/gz_online.json
 python ~/rl-racing/scripts/sim2real/compare_runs.py ~/rl_logs/trim --baseline gazebo/e0_0.33:base --per-run
 ```
 
 `compare_runs.py` gives the lap times (best, mean) and the lateral error to the raceline (rms, max) per group
 (`...:base`, `...:base+trim:fixed`, `...:base+trim:online`) and the change against `--baseline` in percent.
+Start `online` from the estimated file: started from nominal, its speed-loop estimate drifted in Gazebo (the
+nominal speed-command delay is 1 step, Gazebo's is 2), and the node warns when `trim:=online` has no `trim_file`.
+
+Result on the work PC (2026-12-15, `e0_0.33`, `map_1127_1959`, 150 s per run, first lap excluded): mean lap 9.24 s
+untrimmed, 7.11 s `fixed`, 7.18 s `online` from the file (-22 to -23 %); lateral error rms 0.084 m untrimmed,
+0.13 m trimmed, at a 30 % higher mean speed (2.8 to 3.7 m/s). The lap time comes from the speed loop; Gazebo's
+steering link has nothing to correct. Table and reading in rl-racing `docs/trim.md`.
 
 ## How the policy is mapped onto this car
 

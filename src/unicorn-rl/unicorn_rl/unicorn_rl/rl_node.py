@@ -124,6 +124,11 @@ class RlNode(Node):
             f'{st.gain_left:.3f} right {st.gain_right:.3f} '
             f'offset {math.degrees(st.offset):+.2f} deg; speed loop tau+ {sp.tau_accel:.3f} tau- {sp.tau_decel:.3f} s '
             f'bias {sp.bias:+.2f} m/s^2' + (f'; estimates -> {self.trim_saver.path}' if self.trim_saver else ''))
+        if trim.mode == 'online' and not trim_file:
+            self.get_logger().warn(
+                'trim:=online without trim_file: the estimators assume the nominal servo and speed-command delays '
+                '(3 and 1 steps). In Gazebo the speed delay is 2 steps and the speed loop estimate drifted; '
+                'drive with trim:=off record:=..., run estimate_trims.py on it and pass that file as trim_file')
         if recorder is not None:
             self.get_logger().info(f'recording to {recorder.folder}/{recorder.prefix}_NNNN.npz')
 
