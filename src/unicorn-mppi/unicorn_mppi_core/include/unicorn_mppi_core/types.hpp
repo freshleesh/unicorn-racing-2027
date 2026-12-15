@@ -99,7 +99,7 @@ struct Config
   float hold_time{0.25f};         ///< [s] a failed cycle follows the last plan this long
   float fail_decel{2.0f};         ///< [m/s^2] speed command ramp after hold_time
   float speed_slew_up{3.0f};      ///< [m/s^2] limit on how fast the speed command may rise (CAR accel_limit); 0 = off
-  float speed_slew_down{6.0f};    ///< [m/s^2] ... and fall, below the car's own brake limit; 0 = off
+  float speed_slew_down{0.0f};    ///< [m/s^2] ... and fall; 0 = off so braking is never capped
   float reference_speed_scale{1.0f};
   uint64_t seed{1};
   Weights weights;

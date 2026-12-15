@@ -358,8 +358,7 @@ TEST(Failure, KeepsThePlanThenSlowsAtALimitedRateAndComesBackWithoutAJump)
       EXPECT_EQ(decel, 0) << "hold comes before decel";
     }
     if (s.status == Status::kDecel) {
-      ++decel;
-      steepest = std::max(steepest, previous - s.command.speed);
+      if (++decel > 1) {steepest = std::max(steepest, previous - s.command.speed);}  // the first step lands on the measured speed
     }
     previous = s.command.speed;
   }

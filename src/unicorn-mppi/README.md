@@ -46,7 +46,7 @@ A cycle fails when every sampled trajectory leaves the bounds or touches an obst
 | Retry (`retry_limit`) | Samples again around the same plan with the noise scaled by `retry_noise`. |
 | Hold (`hold_time`, 0.25 s) | The command follows the last plan. Its speed is not above the command in flight or 1 m/s above the measured speed, so a stalled car is not driven on at plan speed. |
 | Decel | After `hold_time` the speed command falls by `fail_decel` (2 m/s^2) per second from the lower of the last command and the measured speed, never below 0. Steering keeps following the plan. |
-| Recovery | The next valid solve starts from the ramp; `speed_slew_up` bounds the rise. |
+| Recovery | The next valid solve starts from the ramp; `speed_slew_up` (3 m/s^2) bounds the rise. |
 
 `keep_plan: false` restores the old behaviour: a retry restarts from half the current speed and a failure commands speed 0 (`reason: no_solution`).
 All of these are live ROS parameters of `/mppi` (`ros2 param set /mppi hold_time 0.1`).
@@ -54,7 +54,7 @@ All of these are live ROS parameters of `/mppi` (`ros2 param set /mppi hold_time
 `/mppi/diagnostics`: `valid` is true only for a command from this cycle's solution. `reason` is `hold_plan` or `fail_decel` while a plan is held or ramped down, `held_s` is the time since the first failed cycle and `failures` the number of consecutive failed cycles.
 With stale odometry the node (`stale_decel`, 4 m/s^2; 0 = speed 0 at once) ramps the speed command down from the lower of its last command and the wheel speed and holds the steering; the state is unknown, so the ramp is steeper than for a failed solve.
 
-`speed_slew_up` and `speed_slew_down` (m/s^2, 0 = off) bound the change of the speed command per second. They apply to solved cycles only.
+`speed_slew_up` (default 3 m/s^2) and `speed_slew_down` (default 0 = off, so braking is never capped) bound the change of the speed command per second. They apply to solved cycles only.
 
 ## Run
 
