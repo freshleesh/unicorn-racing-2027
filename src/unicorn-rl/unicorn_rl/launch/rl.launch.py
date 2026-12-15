@@ -2,6 +2,7 @@
 
     ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 [policy:=e0_0.33|e0_0.6|<path .pt>] [speed_max:=1.0]
         [record:=~/rl_logs] [explore_sigma:=0.05] [adapter:=false]
+        [trim:=off|fixed|online] [trim_file:=~/trims/gazebo.json] [trim_parts:=steer,speed] [trim_save:=<path>]
 
 Needs low_level (cmd_gate, VESC, IMU), a localization publishing /locest/odometry, the rl-racing checkout
 ($RL_RACING or rl_racing_root) and torch in the Python env. See src/unicorn-rl/README.md.
@@ -31,7 +32,9 @@ def _nodes(context):
               'rl_racing_root': arg('rl_racing_root'), 'speed_max': float(arg('speed_max')),
               'state_topic': topics[source], 'use_sim_time': sim_time,
               'record': arg('record'), 'explore_sigma': float(arg('explore_sigma')),
-              'adapter': arg('adapter').lower() in ('1', 'true')}
+              'adapter': arg('adapter').lower() in ('1', 'true'),
+              'trim': arg('trim'), 'trim_file': arg('trim_file'), 'trim_parts': arg('trim_parts'),
+              'trim_save': arg('trim_save')}
     overrides = arg('overrides')
     nodes = [Node(package='unicorn_rl', executable='rl_node', name='rl', output='screen',
                   parameters=[arg('params')] + ([overrides] if overrides else []) + [params])]
@@ -57,6 +60,11 @@ def generate_launch_description():
         DeclareLaunchArgument('record', default_value='', description='folder for run logs (fine-tuning data); empty: off'),
         DeclareLaunchArgument('explore_sigma', default_value='0.0', description='noise on the policy output u while recording'),
         DeclareLaunchArgument('adapter', default_value='true', description='false: a fine-tuned policy without its adapter'),
+        DeclareLaunchArgument('trim', default_value='off',
+                              description='steering-link / speed-loop correction: off | fixed (trim_file) | online'),
+        DeclareLaunchArgument('trim_file', default_value='', description='trim file (estimate_trims.py or trim_save output)'),
+        DeclareLaunchArgument('trim_parts', default_value='steer,speed', description='loops the trim corrects'),
+        DeclareLaunchArgument('trim_save', default_value='', description='write the trim estimates here (every 30 s, on exit)'),
         DeclareLaunchArgument('state_source', default_value='estimate',
                               description='estimate (state estimator) | truth (simulator) | topic (state_topic)'),
         DeclareLaunchArgument('state_topic', default_value='', description='odometry topic for state_source:=topic'),

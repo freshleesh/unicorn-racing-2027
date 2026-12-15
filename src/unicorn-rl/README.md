@@ -103,6 +103,10 @@ ros2 topic echo /rl/diagnostics
 | `record` | | Folder for run logs: one row per tick (state, policy command, sent command) in `<policy>_<time>_NNNN.npz`, every 30 s. Data for fine-tuning (below). |
 | `explore_sigma` | 0.0 | Time-correlated noise on the policy output `u` (OU, tau 0.2 s), to spread the recorded states. 0 = off. |
 | `adapter` | `true` | `false`: run a fine-tuned policy file without its adapter (the base policy it was tuned from), for A/B runs. |
+| `trim` | `off` | Steering-link and speed-loop correction (below): `off` (nominal commands; the estimators still run), `fixed` (values of `trim_file`), `online` (start from `trim_file` or nominal, blend in the running estimates). |
+| `trim_file` | | Trim file: rl-racing `scripts/sim2real/estimate_trims.py` output, or what `trim_save` wrote. |
+| `trim_parts` | `steer,speed` | Loops the trim corrects. |
+| `trim_save` | | Write the estimates as a trim file here every 30 s and on shutdown (also with `trim:=off`). |
 | `overrides`, `params` | | Extra parameter files for the node (and the estimator). |
 
 Node parameters are in `config/rl.yaml` (old stack) and `config/racestack.yaml` (topics for ur-racestack).
@@ -117,7 +121,7 @@ Topics of the node:
 | `gate_topic` | `String` (in) | Rising edge of the engaged state restarts the policy history. `gate_topic:=''` turns it off. |
 | `/rl/reset` | `Empty` (in) | Restart the policy history. |
 | `command_topic` | `AckermannDriveStamped` (out) | 50 Hz. |
-| `/rl/diagnostics` | `String` (out) | JSON: residuals, `kappa_pp`, `s`, `d`, `e_psi`, stop reason, step time. |
+| `/rl/diagnostics` | `String` (out) | JSON: residuals, `kappa_pp`, `s`, `d`, `e_psi`, stop reason, step time; `trim_*`: the plant values the trim uses, its estimates (`trim_est_*`), sample counts and blend weights. |
 
 ## Fine-tuning to this simulator or car
 
@@ -147,6 +151,28 @@ with the commands on the GPU server, is in rl-racing `docs/sim2real.md`. The par
 A row is written for every tick the node had all inputs: `valid` ticks with the policy command, stops (`off_track`)
 with the measurement and the zero command that was sent. `/rl/diagnostics` shows `recorded_rows`.
 
+## Trim: steering link and speed loop
+
+The policy was trained on Isaac's car: steering angle = command, and a symmetric first-order speed loop (`tau` 0.18 s).
+Gazebo's speed loop brakes four times faster than it accelerates (`config/SIM/actuators.yaml`: `tau_accel` 0.21,
+`tau_decel` 0.0525), so the nominal speed command (`v_wheel + 0.18 a`) brakes 2-3x harder than the policy asked and
+accelerates about 15 % softer; a real car adds a steering offset and gain.
+The trim (rl-racing `rl_racing/common/trim.py`) estimates these online by recursive least squares, from what was sent
+and what the car did, and inverts them so the car responds as in training; the policy and its history are untouched.
+Procedure and limits: rl-racing `docs/trim.md`. The A/B in Gazebo (same `map`, `speed_max`, `state_source` for every run,
+at least three laps each):
+
+```bash
+ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33 use_sim_time:=true state_source:=truth speed_max:=12 record:=$HOME/rl_logs/trim/off trim_save:=$HOME/trims/gz_from_off.json
+python ~/rl-racing/scripts/sim2real/estimate_trims.py ~/rl_logs/trim/off --out ~/trims/gazebo.json
+ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33 use_sim_time:=true state_source:=truth speed_max:=12 record:=$HOME/rl_logs/trim/fixed trim:=fixed trim_file:=$HOME/trims/gazebo.json
+ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33 use_sim_time:=true state_source:=truth speed_max:=12 record:=$HOME/rl_logs/trim/online trim:=online trim_save:=$HOME/trims/gz_online.json
+python ~/rl-racing/scripts/sim2real/compare_runs.py ~/rl_logs/trim --baseline gazebo/e0_0.33:base --per-run
+```
+
+`compare_runs.py` gives the lap times (best, mean) and the lateral error to the raceline (rms, max) per group
+(`...:base`, `...:base+trim:fixed`, `...:base+trim:online`) and the change against `--baseline` in percent.
+
 ## How the policy is mapped onto this car
 
 - **Control period 20 ms**, the policy step in training. One timer tick = one policy step; the history of past
@@ -172,7 +198,8 @@ with the measurement and the zero command that was sent. `/rl/diagnostics` shows
   adapter files are tested without ROS only.
 - The vehicle constants of the training (`config/car.yaml` in rl-racing) were measured on the 2026-08 car. Since then
   the VESC (`speed_to_erpm_gain` 4675), the IMU mount (backwards, upside down; the TF rotation handles the axes) and the
-  servo (re-seated 2026-11-30) changed. A wrong steering offset or speed gain is a reality gap the policy was not trained on.
+  servo (re-seated 2026-11-30) changed. A wrong steering offset or speed gain is a reality gap the policy was not trained
+  on; `trim:=online` (or a trim file from a recorded run) is meant to take it out, not tested on the car yet.
 - ur-racestack runs its nodes in a container: the rl-racing checkout and torch must be visible there (mount and image
   in ur-racestack, not done here).
 
@@ -184,5 +211,6 @@ No ROS needed (numpy, torch, PyYAML, the rl-racing checkout):
 RL_RACING=~/rl-racing python -m pytest src/unicorn-rl/unicorn_rl/test
 ```
 
-They check the IMU mount rotation, the gate edge, the input checks and stops, the history restart, and drive a lap
-of `map_1127_1959` with a kinematic car through the node logic.
+They check the IMU mount rotation, the gate edge, the input checks and stops, the history restart, drive a lap
+of `map_1127_1959` with a kinematic car through the node logic, and run the online trim against a car with a
+steering offset (run-log metadata, saved trim file, diagnostics).

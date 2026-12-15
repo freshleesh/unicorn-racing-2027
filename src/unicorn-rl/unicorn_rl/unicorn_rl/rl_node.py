@@ -13,6 +13,14 @@ For fine-tuning the policy to this car (rl-racing `docs/sim2real.md`):
   record:=<dir>        one row per tick into <dir>/<policy>_<time>_NNNN.npz (rl_racing.common.runlog)
   explore_sigma:=0.05  time-correlated noise added to the policy output u while recording (0 = off)
   adapter:=false       run a fine-tuned export without its adapter (the base policy), for A/B runs
+
+Trim (rl-racing `rl_racing.common.trim`): make this car's steering link and speed loop look like the one the
+policy was trained on, the policy untouched. The estimators always run; `trim` says what is sent:
+  trim:=off            the nominal commands (default; the estimates are still made and logged)
+  trim:=fixed          corrected with the values in trim_file (scripts/sim2real/estimate_trims.py output)
+  trim:=online         start from trim_file (or nominal) and blend in the running estimates
+  trim_parts:=steer,speed   which loops to correct
+  trim_save:=<path>    write the estimates as a trim file every 30 s and on shutdown (next run's trim_file)
 """
 from __future__ import annotations
 
@@ -57,7 +65,13 @@ class RlNode(Node):
         explore = deploy.ExplorationNoise(sigma=(sigma, sigma if sigma_accel < 0 else sigma_accel),
                                           tau=float(p('explore_tau', 0.2).value),
                                           seed=int(p('explore_seed', 0).value))
-        driver = deploy.RlDriver(policy, ref, explore=explore)
+        trim_file = os.path.expanduser(p('trim_file', '').value)
+        trim = deploy.make_trim(p('trim', 'off').value, trim_file or None, parts=p('trim_parts', 'steer,speed').value,
+                                warmup=int(p('trim_warmup', 500).value), ramp=int(p('trim_ramp', 500).value))
+        driver = deploy.RlDriver(policy, ref, explore=explore, trim=trim)
+        self.trim = trim
+        trim_save = p('trim_save', '').value
+        self.trim_saver = core.TrimSaver(trim, trim_save, float(p('trim_save_period', 30.0).value)) if trim_save else None
         speed_max = float(p('speed_max', 1.0).value)
         recorder = None
         record_dir = p('record', '').value
@@ -69,6 +83,7 @@ class RlNode(Node):
                     'adapter': {'in_file': policy.has_adapter, 'active': policy.adapter_active},
                     'action': policy.action, 'speed_max': speed_max, 'tau': driver.tau,
                     'explore': {'sigma': explore.sigma.tolist(), 'tau': explore.tau, 'seed': explore.seed},
+                    'trim': core.trim_meta(trim, trim_file),
                     'yaw_rate_source': p('yaw_rate_source', 'imu').value,
                     'state_topic': p('state_topic', '/state_estimator/odom').value,
                     'constants': deploy.deploy_constants(), 'started': time.strftime('%Y-%m-%dT%H:%M:%S')}
@@ -100,6 +115,11 @@ class RlNode(Node):
             self.get_logger().info(f'fine-tuned policy: adapter {"ON" if policy.adapter_active else "OFF (base only)"}')
         if explore.enabled:
             self.get_logger().warn(f'exploration noise on u: sigma {explore.sigma.tolist()}, tau {explore.tau} s')
+        st, sp = trim.start.steer, trim.start.speed
+        self.get_logger().info(
+            f'trim {trim.mode} [{",".join(trim.parts)}] from {trim_file or "nominal"}: steer gain {st.gain:.3f} '
+            f'offset {math.degrees(st.offset):+.2f} deg; speed loop tau+ {sp.tau_accel:.3f} tau- {sp.tau_decel:.3f} s '
+            f'bias {sp.bias:+.2f} m/s^2' + (f'; estimates -> {self.trim_saver.path}' if self.trim_saver else ''))
         if recorder is not None:
             self.get_logger().info(f'recording to {recorder.folder}/{recorder.prefix}_NNNN.npz')
 
@@ -124,6 +144,8 @@ class RlNode(Node):
 
         self.create_timer(deploy.CONTROL_PERIOD_S, self.tick)
         self.create_timer(1.0 / float(p('diagnostics_rate', 10.0).value), self.publish_diagnostics)
+        if self.trim_saver is not None:
+            self.create_timer(1.0, self.save_trim_periodically)
         self.last_cmd = None
 
     def now(self) -> float:
@@ -181,14 +203,16 @@ class RlNode(Node):
         d = dict(self.loop.last)
         d.update(policy=self.policy_name, valid=bool(self.last_cmd and self.last_cmd.valid), engaged=self.gate.engaged,
                  solve_ms_max=round(self.loop.solve_ms_max, 2))
+        d['trim'] = {'mode': self.trim.mode, **self.trim.last}  # also while stopped: the last estimates
         if self.loop.recorder is not None:
             d['recorded_rows'] = self.loop.recorder.total_rows
-        for k, v in list(d.items()):
-            if isinstance(v, float):
-                d[k] = round(v, 4) if math.isfinite(v) else None
-            elif isinstance(v, list):
-                d[k] = [round(x, 4) for x in v]
-        self.diag_pub.publish(String(data=json.dumps(d)))
+        self.diag_pub.publish(String(data=json.dumps(core.diagnostics(d))))
+
+    def save_trim_periodically(self):
+        try:
+            self.trim_saver.maybe_save(self.now())
+        except Exception as e:  # a full disk must not stop the controller
+            self.get_logger().error(f'saving the trim estimates failed: {e!r}', throttle_duration_sec=30.0)
 
 
 def main():
@@ -200,6 +224,11 @@ def main():
         pass
     finally:
         node.loop.close()  # first: the run log must not depend on the context still being up
+        try:  # print, not the logger: the context may already be shut down
+            if node.trim_saver is not None and node.trim_saver.save():
+                print(f'rl: trim estimates saved to {node.trim_saver.path}', flush=True)
+        except Exception as e:  # the run log is already written; a failed trim file must not hide that
+            print(f'rl: saving the trim estimates failed: {e!r}', flush=True)
         try:
             node.pub.publish(AckermannDriveStamped())  # one last zero command; the gates time out anyway
         except Exception:  # context already shut down by the launch

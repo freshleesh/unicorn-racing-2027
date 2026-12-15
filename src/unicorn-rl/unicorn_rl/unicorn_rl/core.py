@@ -2,6 +2,10 @@
 input freshness, gate engagement and one control tick. `rl_node.py` only converts messages and calls this,
 so everything here runs under plain pytest (see `test/test_core.py`).
 
+The trim (rl-racing `rl_racing.common.trim`: online steering-link and speed-loop correction, the policy
+untouched) runs inside the driver; here are only its run-log metadata (`trim_meta`), saving its estimates
+(`TrimSaver`) and the flat diagnostics (`diagnostics`).
+
 The observation, the policy and the action conventions are not here: they come from
 `rl_racing.common.deploy` (repository nhg0209/rl-racing), the same code the policy was trained with.
 """
@@ -220,3 +224,61 @@ class ControlLoop:
         self._was_valid = True
         self.last = {**out, 'reason': '', 'vx': m.vx, 'v_wheel': m.v_wheel, 'solve_ms': solve_ms}
         return self._record(now, m, out, Command(out['speed'], out['steer'], out['accel'], valid=True, reason=''))
+
+
+def trim_meta(trim, path: str = '') -> dict:
+    """What the run log keeps about the trim: mode, parts, the file it started from and that file's values."""
+    return {'mode': trim.mode, 'parts': list(trim.parts), 'file': path, 'warmup': trim.warmup, 'ramp': trim.ramp,
+            'start': trim.start.to_dict()}
+
+
+class TrimSaver:
+    """trim_save:=<path>: the trim's estimates as a trim file (the next run's trim_file), written every `period`
+    seconds and on shutdown. Nothing is written before the estimators took a sample, so a run that never
+    drove does not replace a good file with its starting values."""
+
+    def __init__(self, trim, path: str, period: float = 30.0):
+        self.trim = trim
+        self.path = os.path.abspath(os.path.expanduser(path))
+        self.period = float(period)
+        self.t_last = None
+        self.saved = 0
+
+    def samples(self) -> int:
+        return int(self.trim.steer_est.rls.n + self.trim.speed_est.rls.n)
+
+    def save(self) -> bool:
+        if self.samples() == 0:
+            return False
+        self.trim.estimates().save(self.path)
+        self.saved += 1
+        return True
+
+    def maybe_save(self, now: float) -> bool:
+        if self.t_last is None:
+            self.t_last = now
+        if now - self.t_last < self.period:
+            return False
+        self.t_last = now
+        return self.save()
+
+
+def _round(v, nd: int = 4):
+    if isinstance(v, float):
+        return round(v, nd) if math.isfinite(v) else None
+    if isinstance(v, (list, tuple)):
+        return [_round(x, nd) for x in v]
+    return v
+
+
+def diagnostics(d: dict) -> dict:
+    """/rl/diagnostics as flat JSON: a nested dict (`trim`) becomes `trim_<key>`, floats are rounded and a
+    NaN or inf becomes null (strict JSON)."""
+    flat = {}
+    for k, v in d.items():
+        if isinstance(v, dict):
+            for kk, vv in v.items():
+                flat[f'{k}_{kk}'] = _round(vv)
+        else:
+            flat[k] = _round(v)
+    return flat

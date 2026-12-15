@@ -227,3 +227,60 @@ def test_loop_records_what_it_measured_asked_and_sent(deploy, ref, tmp_path):
     assert (a['speed'][3], a['steer'][3]) == (0.0, 0.0)
     assert math.isfinite(a['accel'][3])  # what the policy asked for is kept, the car got 0
     assert all(0.0 < v <= 1.0 + 1e-9 for v in a['speed'][:3])
+
+
+# ── trim: run-log metadata, saving the estimates, diagnostics ───────────────────────────────
+
+def test_diagnostics_are_flat_strict_json():
+    import json
+    d = core.diagnostics({'reason': '', 'speed': 1.234567, 'u': [0.123456, math.nan], 'n': 3,
+                          'trim': {'mode': 'online', 'steer_gain': 0.987654, 'est_tau_accel': math.inf}})
+    assert d == {'reason': '', 'speed': 1.2346, 'u': [0.1235, None], 'n': 3,
+                 'trim_mode': 'online', 'trim_steer_gain': 0.9877, 'trim_est_tau_accel': None}
+    json.loads(json.dumps(d, allow_nan=False))
+
+
+def _drive_loop(loop, ref, seconds, steer_gain=1.0, steer_offset=0.0, tau_a=0.21, tau_d=0.0525):
+    """Kinematic car; steering link delta = gain * sent + offset through a 0.06 s servo, an asymmetric speed loop."""
+    x, y, yaw = _on_raceline(ref)
+    v = delta = t = 0.0
+    L, dt = 0.33, 0.02
+    while t < seconds:
+        r = v * math.tan(delta) / L
+        loop.set_state(core.State(x, y, yaw, v, 0.0, r), t)
+        loop.set_imu(core.Imu(0.0, v * r, r), t)
+        loop.set_wheel(v, t)
+        c = loop.tick(t)
+        assert c.valid, c.reason
+        delta += (steer_gain * c.steer + steer_offset - delta) * dt / 0.06
+        v += (c.speed - v) * dt / (tau_a if c.speed >= v else tau_d)
+        x, y, yaw = x + v * math.cos(yaw) * dt, y + v * math.sin(yaw) * dt, yaw + v * math.tan(delta) / L * dt
+        t += dt
+    return t
+
+
+def test_trim_online_records_its_state_and_saves_a_trim_file(deploy, ref, tmp_path):
+    """trim:=online with record and trim_save: the meta says which trim ran, each row has the estimates,
+    the saved file loads as the next run's trim_file and the diagnostics stay strict JSON."""
+    import json
+
+    from rl_racing.common import runlog
+    from rl_racing.common.trim import TrimSet
+    trim = deploy.make_trim('online', parts='steer,speed', warmup=100, ramp=100)
+    w = runlog.RunLogWriter(str(tmp_path / 'log'), 'run', {'source': 'test', 'trim': core.trim_meta(trim)})
+    loop = core.ControlLoop(deploy.RlDriver(_const_policy(deploy), ref, trim=trim), deploy, speed_max=2.0, recorder=w)
+    saver = core.TrimSaver(trim, str(tmp_path / 'trims' / 'online.json'), period=5.0)
+    assert not saver.save()  # no samples yet: an existing good file is not replaced
+    _drive_loop(loop, ref, 18.0, steer_offset=math.radians(1.5))
+    assert saver.maybe_save(0.0) is False and saver.maybe_save(5.0) is True
+    loop.close()
+    back = TrimSet.load(saver.path)
+    assert abs(back.steer.offset - math.radians(1.5)) < math.radians(0.5)
+    assert back.source['n_steer'] > 0 and back.source['n_speed'] > 0
+    (a, meta), = runlog.load_runlogs(str(tmp_path / 'log'))
+    assert meta['trim']['mode'] == 'online' and meta['trim']['parts'] == ['steer', 'speed']
+    assert a['w_steer'][-1] == 1.0 and a['n_steer'][-1] > 200
+    assert abs(a['steer'][-1] - a['steer_nominal'][-1]) > 0.01  # the offset is being taken out
+    diag = core.diagnostics({**loop.last, 'trim': {'mode': trim.mode, **trim.last}})
+    json.loads(json.dumps(diag, allow_nan=False))
+    assert diag['trim_mode'] == 'online' and diag['trim_w_steer'] == 1.0
