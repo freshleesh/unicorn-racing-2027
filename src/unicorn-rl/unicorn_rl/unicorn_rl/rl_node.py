@@ -45,7 +45,8 @@ from unicorn_rl import core
 class RlNode(Node):
     def __init__(self):
         super().__init__('rl')
-        p = self.declare_parameter
+        def p(name, default):  # declare once; the run-log meta reads some parameters before the loop does
+            return self.get_parameter(name) if self.has_parameter(name) else self.declare_parameter(name, default)
         root = core.add_rl_racing_to_path(p('rl_racing_root', '').value)
         import torch
 
