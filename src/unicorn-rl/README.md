@@ -156,7 +156,8 @@ with the measurement and the zero command that was sent. `/rl/diagnostics` shows
 The policy was trained on Isaac's car: steering angle = command, and a symmetric first-order speed loop (`tau` 0.18 s).
 Gazebo's speed loop brakes four times faster than it accelerates (`config/SIM/actuators.yaml`: `tau_accel` 0.21,
 `tau_decel` 0.0525), so the nominal speed command (`v_wheel + 0.18 a`) brakes 2-3x harder than the policy asked and
-accelerates about 15 % softer; a real car adds a steering offset and gain.
+accelerates about 15 % softer; a real car adds a steering offset and gain, different left and right (nuc14 turns
+0.83 of a right command, `steering.right_gain` in `unicorn_mppi/config/racestack.yaml`).
 The trim (rl-racing `rl_racing/common/trim.py`) estimates these online by recursive least squares, from what was sent
 and what the car did, and inverts them so the car responds as in training; the policy and its history are untouched.
 Procedure and limits: rl-racing `docs/trim.md`. The A/B in Gazebo (same `map`, `speed_max`, `state_source` for every run,

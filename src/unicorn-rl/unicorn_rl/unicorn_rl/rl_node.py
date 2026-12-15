@@ -117,7 +117,8 @@ class RlNode(Node):
             self.get_logger().warn(f'exploration noise on u: sigma {explore.sigma.tolist()}, tau {explore.tau} s')
         st, sp = trim.start.steer, trim.start.speed
         self.get_logger().info(
-            f'trim {trim.mode} [{",".join(trim.parts)}] from {trim_file or "nominal"}: steer gain {st.gain:.3f} '
+            f'trim {trim.mode} [{",".join(trim.parts)}] from {trim_file or "nominal"}: steer gain left '
+            f'{st.gain_left:.3f} right {st.gain_right:.3f} '
             f'offset {math.degrees(st.offset):+.2f} deg; speed loop tau+ {sp.tau_accel:.3f} tau- {sp.tau_decel:.3f} s '
             f'bias {sp.bias:+.2f} m/s^2' + (f'; estimates -> {self.trim_saver.path}' if self.trim_saver else ''))
         if recorder is not None:
