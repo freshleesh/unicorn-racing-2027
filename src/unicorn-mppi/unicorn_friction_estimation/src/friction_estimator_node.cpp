@@ -31,6 +31,10 @@ public:
     const auto name = declare_parameter("vehicle", std::string("CAR"));
     const vd::Vehicle car = vd::loadVehicle(name, declare_parameter("surface", std::string("default")));
     vehicle_ = car.v;
+    right_gain_ = declare_parameter("steering.right_gain", 1.0);
+    vd::applySteeringLimits(
+      declare_parameter("steering.max_left", 0.0), declare_parameter("steering.max_right", 0.0),
+      vehicle_);
     actuator_ = car.a;
     const auto imu_frame = declare_parameter("imu_frame", std::string("imu_link"));
     const auto source = declare_parameter("mount.source", std::string("file"));
@@ -93,7 +97,9 @@ public:
     echo_sub_ = create_subscription<ackermann_msgs::msg::AckermannDriveStamped>(
       declare_parameter("command_echo_topic", std::string("/vesc/ackermann_cmd")), 20,
       [this](ackermann_msgs::msg::AckermannDriveStamped::ConstSharedPtr m) {
-        commands_.emplace_back(now().seconds() + command_delay_, m->drive.steering_angle);
+        commands_.emplace_back(
+          now().seconds() + command_delay_,
+          vd::wheelFromCommand(m->drive.steering_angle, right_gain_));
         while (commands_.size() > 200) {commands_.pop_front();}
       });
     reset_sub_ = create_subscription<std_msgs::msg::Empty>(
@@ -233,6 +239,7 @@ private:
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr gate_sub_;
   double imu_sign_, filter_tau_, grip_rate_, cornering_rate_, command_delay_;
+  double right_gain_{1.0};
   double imu_time_{-1.0}, odom_time_{-1.0}, last_sample_{-1.0}, published_at_{-1.0};
   bool have_imu_{false};
   double f_ax_{0}, f_ay_{0}, f_r_{0}, f_rdot_{0}, f_vx_{0}, f_vy_{0}, f_steer_{0}, steer_{0};

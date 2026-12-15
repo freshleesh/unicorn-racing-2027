@@ -53,6 +53,7 @@ public:
     rate_ = declare_parameter("rate", 50.0);
     odom_timeout_ = declare_parameter("odom_timeout", 0.1);
     wheel_timeout_ = declare_parameter("wheel_timeout", 0.1);
+    stale_decel_ = declare_parameter("stale_decel", 4.0);
     use_obstacles_ = declare_parameter("use_obstacles", true);
     obstacle_radius_ = declare_parameter("obstacle_radius", 0.15);
     use_estimate_ = declare_parameter("use_dynamics_estimate", false);
@@ -124,6 +125,10 @@ private:
     const auto surface = declare_parameter("surface", std::string("default"));
     const vd::Vehicle car = vd::loadVehicle(name, surface);
     vehicle_ = car.v;
+    right_gain_ = declare_parameter("steering.right_gain", 1.0);
+    vd::applySteeringLimits(
+      declare_parameter("steering.max_left", 0.0), declare_parameter("steering.max_right", 0.0),
+      vehicle_);
     actuator_ = car.a;
     tire_ = car.t;
     const auto o = vd::outline(vehicle_, car.geometry);
@@ -269,7 +274,8 @@ private:
     const double link_delay = std::max(apply_delay_ - 0.5 * gate_period_, 0.0);
     driver_->commandSent(
       now + link_delay,
-      {static_cast<float>(m.drive.steering_angle), static_cast<float>(m.drive.speed)});
+      {static_cast<float>(vd::wheelFromCommand(m.drive.steering_angle, right_gain_)),
+        static_cast<float>(m.drive.speed)});
   }
 
   void onObstacles(const geometry_msgs::msg::PoseArray & m)
@@ -303,10 +309,18 @@ private:
     msg.header.stamp = diagnostics.header.stamp;
     msg.header.frame_id = "base_link";
     // hold the steering: straightening mid-corner would drive into the wall
-    msg.drive.steering_angle = last_command_.steer;
-    msg.drive.speed = 0.0;
+    msg.drive.steering_angle = vd::commandFromWheel(last_command_.steer, right_gain_);
+    float speed = 0.0f;
+    if (stale_decel_ > 0.0 && reason == "stale_odom") {
+      float known = last_command_.speed;
+      if (wheel_ && now().seconds() - seconds(wheel_->header.stamp) <= wheel_timeout_) {
+        known = std::min(known, static_cast<float>(wheel_->twist.twist.linear.x));
+      }
+      speed = std::max(known - static_cast<float>(stale_decel_ / rate_), 0.0f);
+    }
+    msg.drive.speed = speed;
     command_pub_->publish(msg);
-    record({last_command_.steer, 0.0f});
+    record({last_command_.steer, speed});
     diagnostics_pub_->publish(diagnostics);
     RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 1000, "braking: %s", reason.c_str());
@@ -393,17 +407,25 @@ private:
     if (publish_candidates_) {publishCandidates(solution, stamp);}
 
     if (!solution.valid) {brake(diagnostics, "no_solution"); return;}
+    diagnostics.held_s = solution.held;
+    diagnostics.failures = static_cast<uint16_t>(std::min(solution.failures, 65535));
+    if (!solution.fresh) {
+      diagnostics.reason = solution.status == um::Status::kHold ? "hold_plan" : "fail_decel";
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 1000, "no collision-free sample: %s (%.2f s, %d cycles)",
+        diagnostics.reason.c_str(), solution.held, solution.failures);
+    }
 
     ackermann_msgs::msg::AckermannDriveStamped msg;
     msg.header.stamp = this->now();
     msg.header.frame_id = "base_link";
-    msg.drive.steering_angle = solution.command.steer;
+    msg.drive.steering_angle = vd::commandFromWheel(solution.command.steer, right_gain_);
     msg.drive.speed = solution.command.speed;
     command_pub_->publish(msg);
     record(solution.command);
     diagnostics.command_speed = solution.command.speed;
     diagnostics.command_steer = solution.command.steer;
-    diagnostics.valid = true;
+    diagnostics.valid = solution.fresh;
     diagnostics_pub_->publish(diagnostics);
   }
 
@@ -477,7 +499,7 @@ private:
     }
     if (std::find(chosen.begin(), chosen.end(), 1) == chosen.end()) {chosen.back() = 1;}
     const float top = std::max(*std::max_element(weights.begin(), weights.end()), 1e-12f);
-    const bool fallback = solution.retries > 0 || !solution.valid;
+    const bool fallback = solution.retries > 0 || !solution.fresh;
 
     visualization_msgs::msg::MarkerArray array;
     visualization_msgs::msg::Marker clear;
@@ -524,7 +546,8 @@ private:
       text.pose.orientation.w = 1.0;
       text.scale.z = 0.2;
       text.color.r = 1.0f; text.color.a = 1.0f;
-      text.text = solution.valid ? "FALLBACK retry " + std::to_string(solution.retries) :
+      text.text = solution.fresh ? "FALLBACK retry " + std::to_string(solution.retries) :
+        solution.valid ? "FALLBACK no collision-free sample: plan hold / limited decel" :
         "FALLBACK no collision-free sample: braking";
       array.markers.push_back(text);
     }
@@ -541,6 +564,8 @@ private:
   float base_speed_scale_{1.0f};
 
   double apply_delay_, gate_period_, rate_, odom_timeout_, wheel_timeout_;
+  double stale_decel_{4.0};
+  double right_gain_{1.0};
   double obstacle_radius_, candidate_rate_;
   int candidate_count_;
   bool use_obstacles_, use_estimate_, publish_markers_, publish_candidates_;

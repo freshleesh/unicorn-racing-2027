@@ -93,16 +93,29 @@ struct Config
   float steer_limit{0.4189f};
   int retry_limit{1};
   int fail_steps{15};
+  /// A retried or failed cycle keeps the plan; false is the old behaviour (reset to half speed, then zero).
+  bool keep_plan{true};
+  float retry_noise{2.0f};        ///< noise scale of a retry
+  float hold_time{0.25f};         ///< [s] a failed cycle follows the last plan this long
+  float fail_decel{2.0f};         ///< [m/s^2] speed command ramp after hold_time
+  float speed_slew_up{3.0f};      ///< [m/s^2] limit on how fast the speed command may rise (CAR accel_limit); 0 = off
+  float speed_slew_down{0.0f};    ///< [m/s^2] ... and fall; 0 = off so braking is never capped
   float reference_speed_scale{1.0f};
   uint64_t seed{1};
   Weights weights;
   Footprint footprint;
 };
 
+enum class Status : uint8_t {kOk, kHold, kDecel};
+
 struct Solution
 {
   Command command;
-  bool valid{false};           ///< false: no collision-free sample; do not drive on it
+  bool valid{false};           ///< false: no command to drive on
+  bool fresh{false};           ///< the command is this cycle's solution (false: hold or decel)
+  Status status{Status::kOk};
+  float held{0.0f};            ///< [s] since the first failed cycle
+  int failures{0};             ///< consecutive failed cycles
   float ess_ratio{0.0f};
   float lambda{0.0f};
   float collided_ratio{0.0f};

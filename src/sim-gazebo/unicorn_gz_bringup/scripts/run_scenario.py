@@ -44,6 +44,7 @@ def main():
     ap.add_argument('--laps', type=int, default=0)
     ap.add_argument('--duration-sim', type=float, default=0.0)
     ap.add_argument('--obstacles', default='')
+    ap.add_argument('--phantoms', default='', help='run_s:ahead_m:lateral_m:duration_s,... phantom obstacles on the MPPI obstacle topic (fault_injector.py)')
     ap.add_argument('--no-wait', action='store_true')
     ap.add_argument('--settle', type=float, default=10.0, help='wall s between the simulator start and the controller start')
     ap.add_argument('--start-timeout', type=float, default=120.0)
@@ -73,6 +74,8 @@ def main():
         wait_ready(env, args.start_timeout)
         if args.controller != 'none':
             processes.start(controller_command(args.controller, args.map, args.ctrl_arg), out + '.ctrl.log', env)
+        if args.phantoms:
+            processes.start(['ros2', 'run', 'unicorn_gz_bringup', 'fault_injector.py', '--phantoms', args.phantoms], out + '.fault.log', env)
         recorder = ['ros2', 'run', 'unicorn_gz_bringup', 'run_recorder.py', '--map', args.map, '--out', out + '.json',
                     '--start-timeout', str(args.start_timeout)]
         if args.laps:

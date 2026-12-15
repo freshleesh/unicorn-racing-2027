@@ -146,7 +146,8 @@ def _setup(context):
     localization = arg('localization')
     if localization == 'emulator':
         nodes.append(Node(package='unicorn_gz_bringup', executable='localization_emulator.py', name='localization_emulator',
-                          output='screen', parameters=[{'preset': arg('preset'), 'seed': int(arg('seed'))}]))
+                          output='screen', parameters=[{'preset': arg('preset'), 'seed': int(arg('seed')),
+                                     'jumps': arg('jumps'), 'dropouts': arg('dropouts')}]))
     elif localization == 'locest':
         nodes.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(get_package_share_directory('locest_ros'), 'launch', 'locest.launch.py')),
@@ -191,6 +192,8 @@ def generate_launch_description():
         declare('localization', 'emulator', 'emulator: error model on /locest/odometry | locest: the real locest | none'),
         declare('preset', 'moderate', 'emulator error: none | moderate | bad'),
         declare('seed', '3', 'emulator and sensor noise seed'),
+        declare('jumps', '', 'emulator pose jumps: run_s:dx:dy[:dyaw_rad[:duration_s]],... (run_s counts from the first motion; duration 0 stays)'),
+        declare('dropouts', '', 'emulator pose dropouts: run_s:length_s,...'),
         declare('start_s', '0.0', 'start position along the raceline [m]'),
         declare('start_d', '0.0', 'start offset left of the raceline [m]'),
         declare('spawn_x', 'auto'), declare('spawn_y', 'auto'), declare('spawn_yaw', 'auto'),
