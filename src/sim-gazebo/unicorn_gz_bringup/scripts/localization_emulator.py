@@ -47,7 +47,7 @@ class Emulator(Node):
             noise_xy=float(p('noise_xy', 0.02).value),
             noise_yaw=math.radians(float(p('noise_yaw_deg', 0.2).value)),
             faults=Faults(parse_events(p('dropouts', '').value, 2),
-                          parse_events(p('jumps', '').value, 3)),
+                          parse_events(p('jumps', '').value, 3, 5)),
             seed=seed)
         self.noise_xy, self.noise_yaw = self.model.noise_xy, self.model.noise_yaw
         self.pub = self.create_publisher(Odometry, output, 50)

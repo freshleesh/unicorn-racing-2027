@@ -6,6 +6,10 @@ mppi:
     # the obstacle map already confirms and remembers obstacles, so MPPI must not hold them after the map drops them
     confirm_hits: 2
     time_to_live: 0.3
+    boundary_margin: 0.1
+    speed_rate: 0.001
+    # measured 2026-12-08 at VESC servo gain -0.72, offset 0.463: right turns need command/0.83; limits are wheel angles
+    steering: {right_gain: 0.83, max_left: 0.45, max_right: 0.45}
 state_estimator:
   ros__parameters:
     imu:
@@ -18,9 +22,14 @@ state_estimator:
       type: odometry
     mount:
       source: tf
+    steering: {right_gain: 0.83, max_left: 0.45, max_right: 0.45}
+    filter:
+      # locest reports 1-2 cm; the default gate rejected it and then teleported to it
+      pose_gate: 1000.0
 friction_estimator:
   ros__parameters:
     imu_topic: /imu/data
     gate_state_topic: /drive_gate/state
     mount:
       source: tf
+    steering: {right_gain: 0.83, max_left: 0.45, max_right: 0.45}

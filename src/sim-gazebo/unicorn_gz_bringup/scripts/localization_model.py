@@ -5,6 +5,7 @@ import numpy as np
 
 Output = collections.namedtuple('Output', 'stamp publish_at x y yaw')
 Faults = collections.namedtuple('Faults', 'dropouts jumps', defaults=((), ()))
+# jump: (run time, dx, dy[, dyaw [rad], duration [s]; 0 = stays])
 
 PRESETS = {
     'none': (0.0, 0.0, 0.0, 2.0),
@@ -20,11 +21,12 @@ def preset(name):
             'bias_tau': tau}
 
 
-def parse_events(text, fields):
+def parse_events(text, fields, max_fields=None):
+    max_fields = max_fields or fields
     out = []
     for item in filter(None, (part.strip() for part in str(text).split(','))):
         values = tuple(float(v) for v in item.split(':'))
-        if len(values) != fields:
+        if not fields <= len(values) <= max_fields:
             raise ValueError(f'event "{item}" needs {fields} numbers')
         out.append(values)
     return out
@@ -62,9 +64,10 @@ class Model:
         if run is not None:
             if any(a <= run < a + length for a, length in self.faults.dropouts):
                 return None
-            for at, dx, dy in self.faults.jumps:
-                if run >= at:
-                    x, y = x + dx, y + dy
+            for at, dx, dy, *rest in self.faults.jumps:
+                dyaw, length = (rest + [0.0, 0.0])[:2]
+                if run >= at and (length <= 0.0 or run < at + length):
+                    x, y, yaw = x + dx, y + dy, yaw + dyaw
         long, lat, turn = self.advance_bias(t)
         x += math.cos(yaw) * long - math.sin(yaw) * lat
         y += math.sin(yaw) * long + math.cos(yaw) * lat

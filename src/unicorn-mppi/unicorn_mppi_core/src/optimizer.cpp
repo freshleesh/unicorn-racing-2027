@@ -11,6 +11,7 @@ namespace
 {
 constexpr int kBlock = 32;
 constexpr int kNoisePoolFactor = 8;
+constexpr float kHoldSpeedMargin = 1.0f;  // [m/s]
 }  // namespace
 
 void shiftSequence(std::vector<float> & sequence, float steps)
@@ -57,6 +58,8 @@ void Mppi::reset(float speed)
   speed_.assign(config_.horizon, speed);
   steer_past_.fill(0.0f);
   speed_past_.fill(speed);
+  failures_ = 0;
+  held_ = 0.0f;
 }
 
 void Mppi::shift(float elapsed)
@@ -64,6 +67,8 @@ void Mppi::shift(float elapsed)
   const float steps = elapsed / config_.dt;
   shiftSequence(steer_, steps);
   shiftSequence(speed_, steps);
+  if (elapsed > 0.0f && elapsed < 0.2f) {last_elapsed_ = elapsed;}
+  if (failures_ > 0) {held_ += elapsed;}
 }
 
 int Mppi::delaySubsteps() const
@@ -84,7 +89,7 @@ void Mppi::sample()
     for (int k = 0; k < batch; ++k, q = q + 1 == pool ? 0 : q + 1) {
       const float * e = &noise_pool_[(q * horizon + j) * 2];
       const float es = k < 2 ? 0.0f : e[0] * steer_sigma_;
-      const float ev = k < 1 ? 0.0f : e[1] * config_.sigma_speed;
+      const float ev = k < 1 ? 0.0f : e[1] * speed_sigma_;
       steer[k] = std::min(std::max(steer_[j] + es, -config_.steer_limit), config_.steer_limit);
       speed[k] = k == 1 ? config_.speed_min :
         std::min(std::max(speed_[j] + ev, config_.speed_min), config_.speed_max);
@@ -191,6 +196,7 @@ Solution Mppi::solve(
   steer_sigma_ = config_.sigma_steer * std::min(
     std::max(config_.sigma_low_speed / std::max(std::fabs(start.vx), 0.01f), 1.0f),
     std::max(config_.sigma_low_speed_max, 1.0f));
+  speed_sigma_ = config_.sigma_speed;
   while (true) {
     sample();
     evaluate(start, track_index, steer_history, previous, environment);
@@ -199,7 +205,12 @@ Solution Mppi::solve(
       [this](int32_t j) {return j < config_.fail_steps;});
     if (!fallback_.retry(failed, config_.retry_limit)) {break;}
     ++out.retries;
-    reset(0.5f * std::max(start.vx, 0.0f));
+    if (config_.keep_plan) {
+      steer_sigma_ *= config_.retry_noise;
+      speed_sigma_ *= config_.retry_noise;
+    } else {
+      reset(0.5f * std::max(start.vx, 0.0f));
+    }
   }
 
   cost_.assign(batch, 0.0f);
@@ -218,7 +229,7 @@ Solution Mppi::solve(
   nav2_derived::addInformationCost(
     config_.gamma, steer_sigma_, steer_, rollouts_.steer_cmd, cost_);
   nav2_derived::addInformationCost(
-    config_.gamma, config_.sigma_speed, speed_, rollouts_.speed_cmd, cost_);
+    config_.gamma, speed_sigma_, speed_, rollouts_.speed_cmd, cost_);
 
   const float ess = nav2_derived::softmaxWeights(cost_, lambda_, weights_);
   out.lambda = lambda_;
@@ -231,13 +242,20 @@ Solution Mppi::solve(
     out.term_costs.emplace_back(critics_[c]->name(), mean);
   }
 
-  if (failed) {
+  if (failed && !config_.keep_plan) {
     std::fill(speed_.begin(), speed_.end(), 0.0f);
     out.valid = false;
     out.command = {previous.steer, 0.0f};
     describeSolution(start, steer_history, out);
     return out;
   }
+  if (failed) {
+    out = failedCycle(start, previous, std::move(out));
+    describeSolution(start, steer_history, out);
+    return out;
+  }
+  failures_ = 0;
+  held_ = 0.0f;
 
   for (int j = 0; j < horizon; ++j) {
     float steer = 0.0f, speed = 0.0f;
@@ -267,9 +285,43 @@ Solution Mppi::solve(
     lambda_ = std::min(std::max(lambda_, config_.lambda_min), config_.lambda_max);
   }
 
-  out.valid = std::isfinite(steer_[0]) && std::isfinite(speed_[0]);
+  if (config_.speed_slew_up > 0.0f) {
+    speed_[0] = std::min(speed_[0], previous.speed + config_.speed_slew_up * last_elapsed_);
+  }
+  if (config_.speed_slew_down > 0.0f) {
+    speed_[0] = std::max(speed_[0], previous.speed - config_.speed_slew_down * last_elapsed_);
+  }
+  speed_past_.back() = speed_[0];
+  out.valid = out.fresh = std::isfinite(steer_[0]) && std::isfinite(speed_[0]);
   out.command = {steer_[0], speed_[0]};
   describeSolution(start, steer_history, out);
+  return out;
+}
+
+Solution Mppi::failedCycle(
+  const vd::RolloutStateF & start, const Command & previous, Solution out)
+{
+  ++failures_;
+  out.failures = failures_;
+  out.held = held_;
+  // never faster than the command in flight or than the car is: a stalled car must not be driven on at plan speed
+  float speed = std::min({speed_[0], previous.speed, std::max(start.vx, 0.0f) + kHoldSpeedMargin});
+  out.status = Status::kHold;
+  if (held_ > config_.hold_time) {
+    out.status = Status::kDecel;
+    const float step = config_.fail_decel * last_elapsed_;
+    speed = std::max(std::min(previous.speed, std::max(start.vx, 0.0f)) - step, 0.0f);
+    // a recovery then starts from the ramp, not from the old plan
+    for (int j = 0; j < config_.horizon; ++j) {
+      speed_[j] = std::min(speed_[j], std::max(speed - config_.fail_decel * config_.dt * j, 0.0f));
+    }
+  }
+  out.valid = true;
+  out.command = {steer_[0], speed};
+  std::rotate(steer_past_.begin(), steer_past_.begin() + 1, steer_past_.end());
+  std::rotate(speed_past_.begin(), speed_past_.begin() + 1, speed_past_.end());
+  steer_past_.back() = out.command.steer;
+  speed_past_.back() = out.command.speed;
   return out;
 }
 

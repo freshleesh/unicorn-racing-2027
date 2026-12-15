@@ -2,16 +2,17 @@
 # Measure yaw_inertia and cg_height before relying on the tyre model at the limit.
 meta:
   status: unverified
-  measured_on: "2026-12-04"
-  source: "mass, cg_to_front, cg_to_rear: scales; measured wheelbase 0.326 rescaled in proportion to the 0.33 of vesc.yaml; yaw_inertia estimated; cg_height not measured; track, widths: copied from SIM"
+  measured_on: "2026-12-08"
+  source: "mass, cg_to_front, cg_to_rear: scales; measured wheelbase 0.326 rescaled in proportion to the 0.33 of vesc.yaml; yaw_inertia estimated; cg_height not measured; length, width_over_wheels, rear_overhang: tape; track: estimated from the width; body_width: copied from SIM"
   fit_error: null
 mass: 3.83
 yaw_inertia: 0.048
 cg_to_front: 0.1701
 cg_to_rear: 0.1599
 cg_height: 0.014
-track_front: 0.2032
-track_rear: 0.2032
-width_over_wheels: 0.2432
+track_front: 0.237
+track_rear: 0.237
+width_over_wheels: 0.286
 body_width: 0.2032
-length: 0.58
+length: 0.545
+rear_overhang: 0.125

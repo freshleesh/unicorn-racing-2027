@@ -45,6 +45,7 @@ public:
 
 private:
   void sample();
+  Solution failedCycle(const vehicle_dynamics::RolloutStateF & start, const Command & previous, Solution out);
   void evaluate(
     const vehicle_dynamics::RolloutStateF & start, int track_index,
     const std::vector<float> & steer_history, const Command & previous,
@@ -66,6 +67,9 @@ private:
   Rollouts rollouts_;
   int opponent_side_{0};
   float steer_sigma_{0.0f};  ///< this cycle's steering noise [rad]
+  float speed_sigma_{0.0f};  ///< this cycle's speed noise [m/s]
+  int failures_{0};
+  float held_{0.0f}, last_elapsed_{0.02f};
   std::vector<float> cost_, weights_, term_costs_, lane_;
   std::vector<int32_t> first_hit_;
   std::vector<float> noise_pool_;

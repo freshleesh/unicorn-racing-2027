@@ -35,6 +35,17 @@ inline double wheelAngleTarget(double servo, const ServoMap & driver, const Stee
   return link.scale * decoded + link.offset;
 }
 
+/// For a linkage that turns less to the right than the driver's single gain assumes (wheel = right_gain * command).
+inline double wheelFromCommand(double command, double right_gain)
+{
+  return command < 0.0 ? command * right_gain : command;
+}
+
+inline double commandFromWheel(double wheel, double right_gain)
+{
+  return wheel < 0.0 ? wheel / right_gain : wheel;
+}
+
 struct Resistance
 {
   double rolling_accel{0.0};       ///< [m/s^2]

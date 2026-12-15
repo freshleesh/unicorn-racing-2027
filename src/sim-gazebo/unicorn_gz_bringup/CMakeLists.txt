@@ -9,6 +9,9 @@ install(PROGRAMS
   scripts/run_scenario.py
   scripts/run_identification.py
   scripts/eval_geometry.py
+  scripts/failure_metrics.py
+  scripts/fault_injector.py
+  scripts/make_narrow_map.py
   scripts/localization_emulator.py
   scripts/localization_model.py
   scripts/plant_residual_check.py

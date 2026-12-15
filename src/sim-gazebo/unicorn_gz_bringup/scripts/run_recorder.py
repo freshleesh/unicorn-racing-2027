@@ -74,7 +74,7 @@ class Recorder(Node):
                     'box', box_corners(p.x, p.y, yaw, k.scale.x, k.scale.y))
 
     def on_gt(self, m):
-        self.gt.append((m.v_x, m.v_y, m.a_y, m.beta))
+        self.gt.append((m.v_x, m.v_y, m.a_y, m.beta, seconds(m.header.stamp), m.yaw_rate))
 
     def on_clock(self, m):
         self.sim_time = seconds(m.clock)
@@ -317,14 +317,17 @@ def main():
     with open(args.out, 'w') as fh:
         json.dump(out, fh, indent=1)
     cycles, used = [], []
+    reasons = sorted({d.reason for d in rec.diag})
     for d in rec.diag:
         t = seconds(d.header.stamp)
         cycles.append((t, d.valid, d.solve_ms, d.ess_ratio, d.command_speed, d.command_steer,
-                       d.s, d.d, d.prediction, d.collided_ratio))
+                       d.s, d.d, d.prediction, d.collided_ratio, d.retries, reasons.index(d.reason),
+                       getattr(d, 'held_s', 0.0), getattr(d, 'failures', 0)))
         flat = list(getattr(d, 'obstacles', []))
         used += [(t, *flat[i:i + 3]) for i in range(0, len(flat), 3)]
     np.savez(args.out.rsplit('.', 1)[0] + '.npz', pose=np.array(rec.pose),
-             estimate=np.array(rec.estimate), localization=np.array(rec.localization), mppi=np.array(cycles), obstacles=np.array(used))
+             estimate=np.array(rec.estimate), localization=np.array(rec.localization), mppi=np.array(cycles), obstacles=np.array(used),
+             gt=np.array(rec.gt), reasons=np.array(reasons))
     print(json.dumps({k: v for k, v in out.items() if k != 'laps'}, indent=1))
     print('laps [s]:', ' '.join(f"{lap['time_s']:.3f}" for lap in out.get('laps', [])))
     rclpy.shutdown()
