@@ -36,6 +36,7 @@ struct Loop
   int index{0};
   double progress{0.0}, last_s{0.0}, worst_margin{1e9}, worst_clearance{1e9};
   int invalid{0};
+  std::vector<Solution> sols;
 
   static Config small()
   {
@@ -64,7 +65,7 @@ struct Loop
     return steer;
   }
 
-  void run(double seconds, const Environment & env = {})
+  void run(double seconds, const Environment & env = {}, bool continuing = false)
   {
     const int cycles = static_cast<int>(std::lround(seconds / 0.02));
     for (int n = 0; n < cycles; ++n) {
@@ -78,10 +79,11 @@ struct Loop
       for (size_t m = 0; m < before.size(); ++m) {
         before[m] = commandAt(now + m * mppi.substep() - 0.025);
       }
-      mppi.shift(n == 0 ? 0.0f : 0.02f);
+      mppi.shift(n == 0 && !continuing ? 0.0f : 0.02f);
       const auto f = track->project(s.x, s.y, s.yaw, index);
       index = f.index;
       const Solution sol = mppi.solve(s, index, before, command, env);
+      sols.push_back(sol);
       if (!sol.valid) {++invalid; command.speed = 0.0f;} else {command = sol.command;}
       history.emplace_back(now, command);
       while (history.size() > 10) {history.pop_front();}
@@ -315,6 +317,111 @@ TEST(ClosedLoop, DoesNotCreepIntoAnObstacleItAlreadyOverlaps)
   std::printf("  moved %.3f m, final speed %.3f\n", loop.car.state.x - 5.0, loop.car.state.v.vx);
   EXPECT_LT(loop.car.state.x - 5.0, 0.03);
   EXPECT_LT(std::fabs(loop.car.state.v.vx), 0.02);
+}
+
+namespace
+{
+Environment wallAhead(double x)
+{
+  Environment env;
+  // the front circle reaches x + 0.179 + 0.14; the wall's edge is 3 cm further
+  for (float y = -3.9f; y <= -0.1f; y += 0.2f) {env.obstacles.push_back({static_cast<float>(x + 0.179 + 0.14 + 0.35 + 0.03), y, 0.35f});}
+  return env;
+}
+
+void drivingAt(Loop & loop, double speed)
+{
+  loop.car.state.x = 5.0;
+  loop.car.state.v.vx = speed;
+  loop.car.speed.reset(speed);
+  loop.command.speed = static_cast<float>(speed);
+}
+}  // namespace
+
+TEST(Failure, KeepsThePlanThenSlowsAtALimitedRateAndComesBackWithoutAJump)
+{
+  Loop loop;
+  drivingAt(loop, 3.0);
+  loop.run(1.0);
+  const float before = loop.command.speed;
+  ASSERT_GT(before, 2.0f);
+  loop.sols.clear();
+  loop.mppi.config().fail_steps = 100;   // every sample counts as collided: a failure that lasts
+  for (int n = 0; n < 60; ++n) {loop.run(0.02, {}, n > 0);}
+  int hold = 0, decel = 0;
+  float previous = before, steepest = 0.0f;
+  for (const auto & s : loop.sols) {
+    ASSERT_TRUE(s.valid);
+    if (s.status == Status::kHold) {
+      ++hold;
+      EXPECT_GT(s.command.speed, 0.8f * before) << "the plan is not reset";
+      EXPECT_EQ(decel, 0) << "hold comes before decel";
+    }
+    if (s.status == Status::kDecel) {
+      ++decel;
+      steepest = std::max(steepest, previous - s.command.speed);
+    }
+    previous = s.command.speed;
+  }
+  EXPECT_NEAR(hold * 0.02, loop.config.hold_time, 0.06);
+  EXPECT_GT(decel, 30);
+  EXPECT_LE(steepest, loop.mppi.config().fail_decel * 0.02f * 1.05f);
+  const float lowest = loop.sols.back().command.speed;
+  EXPECT_LT(lowest, before - 0.5f);
+
+  loop.mppi.config().fail_steps = 15;
+  loop.sols.clear();
+  loop.run(0.3, {}, true);
+  ASSERT_FALSE(loop.sols.empty());
+  EXPECT_EQ(loop.sols.back().status, Status::kOk);
+  EXPECT_TRUE(loop.sols.back().fresh);
+  EXPECT_LT(loop.sols.front().command.speed - lowest, 0.6f) << "the first fresh command starts from the ramp";
+}
+
+TEST(Smoothing, SlewLimitsBoundTheStepOfTheSpeedCommand)
+{
+  Config c = Loop::small();
+  c.speed_slew_up = 3.0f;
+  c.speed_slew_down = 6.0f;
+  Loop loop(c);
+  float last = 0.0f, up = 0.0f, down = 0.0f;
+  for (int n = 0; n < 150; ++n) {
+    loop.run(0.02, {}, n > 0);
+    up = std::max(up, loop.command.speed - last);
+    down = std::max(down, last - loop.command.speed);
+    last = loop.command.speed;
+  }
+  EXPECT_LE(up, 3.0f * 0.02f + 1e-4f);
+  EXPECT_LE(down, 6.0f * 0.02f + 1e-4f);
+  EXPECT_GT(loop.car.state.v.vx, 1.0) << "it still drives";
+}
+
+TEST(Failure, RecoversWithoutASpeedDipAndTheOldBehaviourIsOneParameterAway)
+{
+  for (const bool keep : {true, false}) {
+    Config c = Loop::small();
+    c.keep_plan = keep;
+    Loop loop(c);
+    drivingAt(loop, 3.0);
+    loop.run(1.0);
+    const float before = loop.command.speed;
+    loop.sols.clear();
+    loop.run(0.08, wallAhead(loop.car.state.x));
+    ASSERT_FALSE(loop.sols.empty());
+    EXPECT_EQ(loop.sols.back().valid, keep);
+    EXPECT_EQ(loop.sols.back().fresh, false);
+    EXPECT_GT(loop.sols.back().command.speed, keep ? 0.8f * before : -1.0f);
+    loop.sols.clear();
+    loop.run(0.4);
+    float lowest = 1e9f;
+    for (const auto & s : loop.sols) {lowest = std::min(lowest, s.command.speed);}
+    if (keep) {
+      EXPECT_GT(lowest, 0.7f * before) << "no dip after the failed cycles";
+      EXPECT_EQ(loop.sols.back().status, Status::kOk);
+    } else {
+      EXPECT_LT(lowest, 0.7f * before) << "the old behaviour restarts from a reduced plan";
+    }
+  }
 }
 
 TEST(ClosedLoop, AFullyBlockedTrackIsReportedInvalidAndStopsTheCar)
@@ -700,6 +807,8 @@ TEST(Equivalence, ClosedLoopWithAnObstacleMatchesTheOldStack)
   c.batch = 600;
   c.threads = 1;
   c.seed = 7;
+  c.keep_plan = false;
+  c.speed_slew_up = c.speed_slew_down = 0.0f;
   Loop loop(c);
   Environment env;
   env.obstacles.push_back({4.0f, -2.0f, 0.2f});

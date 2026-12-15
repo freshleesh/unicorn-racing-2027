@@ -37,6 +37,25 @@ Everything here builds and runs without Gazebo. The simulator lives in `src/sim-
 
 Manual driving, stop and the command timeout are `cmd_gate`'s job; there is no separate mux or safety layer here.
 
+## Failure handling and command smoothing
+
+A cycle fails when every sampled trajectory leaves the bounds or touches an obstacle within `fail_steps` steps. With `keep_plan: true` (default) the plan is never reset:
+
+| Stage | Behaviour |
+|---|---|
+| Retry (`retry_limit`) | Samples again around the same plan with the noise scaled by `retry_noise`. |
+| Hold (`hold_time`, 0.25 s) | The command follows the last plan. Its speed is not above the command in flight or 1 m/s above the measured speed, so a stalled car is not driven on at plan speed. |
+| Decel | After `hold_time` the speed command falls by `fail_decel` (2 m/s^2) per second from the lower of the last command and the measured speed, never below 0. Steering keeps following the plan. |
+| Recovery | The next valid solve starts from the ramp; `speed_slew_up` bounds the rise. |
+
+`keep_plan: false` restores the old behaviour: a retry restarts from half the current speed and a failure commands speed 0 (`reason: no_solution`).
+All of these are live ROS parameters of `/mppi` (`ros2 param set /mppi hold_time 0.1`).
+
+`/mppi/diagnostics`: `valid` is true only for a command from this cycle's solution. `reason` is `hold_plan` or `fail_decel` while a plan is held or ramped down, `held_s` is the time since the first failed cycle and `failures` the number of consecutive failed cycles.
+With stale odometry the node (`stale_decel`, 4 m/s^2; 0 = speed 0 at once) ramps the speed command down from the lower of its last command and the wheel speed and holds the steering; the state is unknown, so the ramp is steeper than for a failed solve.
+
+`speed_slew_up` and `speed_slew_down` (m/s^2, 0 = off) bound the change of the speed command per second. They apply to solved cycles only.
+
 ## Run
 
 Simulator (loopback domain 67, see `src/sim-gazebo/README.md`):
@@ -120,7 +139,7 @@ Controller: MPPI (UNICORN), keeping the car still for 2 s; Drive gate.
 
 | Topic | Expected |
 |---|---|
-| `/mppi/diagnostics` | 50 Hz, `valid: true`; `reason` names why it brakes (`no_odom`, `stale_odom`, `no_track`, `no_solution`); `solve_ms` below 20 |
+| `/mppi/diagnostics` | 50 Hz, `valid: true` for a fresh solution; `reason` is `stale_odom`, `no_solution` (`keep_plan: false`), `hold_plan` or `fail_decel`; `solve_ms` below 20 |
 | `/state_estimator/odom` | follows `/car_state/odom`; near-zero speed when still |
 | `/vesc/high_level/ackermann_cmd`, `/vesc/ackermann_cmd` | the second equals the first in AUTO (clipped to `max_auto_speed`), zero otherwise |
 | `/drive_gate/state` | `Autonomous None` in AUTO, otherwise the reason |

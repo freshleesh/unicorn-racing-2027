@@ -17,7 +17,9 @@ void forEachParameter(ConfigT & c, F f)
   f("lambda_max", c.lambda_max); f("ess_low", c.ess_low); f("ess_high", c.ess_high);
   f("gamma", c.gamma); f("speed_min", c.speed_min); f("speed_max", c.speed_max);
   f("steer_limit", c.steer_limit); f("retry_limit", c.retry_limit);
-  f("fail_steps", c.fail_steps); f("reference_speed_scale", c.reference_speed_scale);
+  f("fail_steps", c.fail_steps); f("keep_plan", c.keep_plan); f("retry_noise", c.retry_noise);
+  f("hold_time", c.hold_time); f("fail_decel", c.fail_decel);
+  f("speed_slew_up", c.speed_slew_up); f("speed_slew_down", c.speed_slew_down); f("reference_speed_scale", c.reference_speed_scale);
   f("seed", c.seed);
   auto & w = c.weights;
   f("progress", w.progress); f("terminal_speed", w.terminal_speed); f("boundary", w.boundary);
