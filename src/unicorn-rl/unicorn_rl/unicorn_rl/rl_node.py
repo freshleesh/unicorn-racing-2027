@@ -27,11 +27,13 @@ from __future__ import annotations
 import json
 import math
 import os
+import signal
 import time
 
 import rclpy
 from ackermann_msgs.msg import AckermannDriveStamped
 from nav_msgs.msg import Odometry
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
@@ -222,9 +224,13 @@ def main():
     node = RlNode()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        # A second Ctrl-C, or the same signal sent again by the launch and by `timeout` to the process group, must not
+        # interrupt writing the last run-log chunk and the trim file.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         node.loop.close()  # first: the run log must not depend on the context still being up
         try:  # print, not the logger: the context may already be shut down
             if node.trim_saver is not None and node.trim_saver.save():
