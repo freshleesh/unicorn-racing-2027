@@ -7,8 +7,9 @@ acceleration), the same as `ff_controller` and MPPI, so `cmd_gate` and the VESC 
 
 | Package / folder | Role |
 |---|---|
-| `unicorn_rl` | `rl_node` (ROS 2 Python), `rl.launch.py`, `racestack.launch.py`, `config/`. |
+| `unicorn_rl` | `rl_node` (ROS 2 Python), `rl.launch.py`, `racestack.launch.py`, `config/`; `global_waypoints` and `astar.launch.py` for the A* below. |
 | `policy/` | Exported policies, `<name>.pt` (not in git): `e0_0.33` and `e0_0.6`. See `policy/README.md`. |
+| `astar/` | `build_astar.sh`: builds the team's A* local planner and obstacle map (freshleesh/ur-racestack, nuc14) for [obstacle avoidance](#obstacle-avoidance-the-teams-a-as-the-target-path). |
 
 The node keeps no copy of the observation layout, the normalisation or the action convention. It imports
 `rl_racing.common.deploy` from an rl-racing checkout on the car, the same code the training environment is tested
@@ -107,6 +108,8 @@ ros2 topic echo /rl/diagnostics
 | `trim_file` | | Trim file: rl-racing `scripts/sim2real/estimate_trims.py` output, or what `trim_save` wrote. |
 | `trim_parts` | `steer,speed` | Loops the trim corrects. |
 | `trim_save` | | Write the estimates as a trim file here every 30 s and on shutdown (also with `trim:=off`). |
+| `dref_topic` | | Follow a local planner's path (`ur_msgs/BehaviorStrategy`, e.g. `/behavior_strategy` of the A*) instead of the raceline; see [Obstacle avoidance](#obstacle-avoidance-the-teams-a-as-the-target-path). Empty: the raceline. |
+| `dref_timeout` | 0.3 | [s] No plan for that long: the target is the raceline again. |
 | `overrides`, `params` | | Extra parameter files for the node (and the estimator). |
 
 Node parameters are in `config/rl.yaml` (old stack) and `config/racestack.yaml` (topics for ur-racestack).
@@ -120,8 +123,9 @@ Topics of the node:
 | `/vesc/odom` | `Odometry` (in) | `twist.linear.x` is the wheel speed. |
 | `gate_topic` | `String` (in) | Rising edge of the engaged state restarts the policy history. `gate_topic:=''` turns it off. |
 | `/rl/reset` | `Empty` (in) | Restart the policy history. |
+| `dref_topic` | `ur_msgs/BehaviorStrategy` (in) | Only with `dref_topic:=`: `local_wpnts` become the target path, `state` `ASTAR_BLOCKED` caps the speed. |
 | `command_topic` | `AckermannDriveStamped` (out) | 50 Hz. |
-| `/rl/diagnostics` | `String` (out) | JSON: residuals, `kappa_pp`, `s`, `d`, `e_psi`, stop reason, step time; `trim_*`: the plant values the trim uses, its estimates (`trim_est_*`), sample counts and blend weights. |
+| `/rl/diagnostics` | `String` (out) | JSON: residuals, `kappa_pp`, `s`, `d`, `e_psi`, stop reason, step time; `trim_*`: the plant values the trim uses, its estimates (`trim_est_*`), sample counts and blend weights; `d_ref`, `dref_active`, `speed_cap` and, with `dref_topic`, `dref_status` (`waiting`, `following`, `timeout`, `empty`, `rejected`), `dref_state`, `dref_age`, `dref_points`, `dref_received`. |
 
 ## Fine-tuning to this simulator or car
 
@@ -181,6 +185,76 @@ untrimmed, 7.11 s `fixed`, 7.18 s `online` from the file (-22 to -23 %); lateral
 0.13 m trimmed, at a 30 % higher mean speed (2.8 to 3.7 m/s). The lap time comes from the speed loop; Gazebo's
 steering link has nothing to correct. Table and reading in rl-racing `docs/trim.md`.
 
+## Obstacle avoidance: the team's A* as the target path
+
+In training the target path is not always the raceline: d_ref events (bumps of 0.3 to 1.5 m over 2 to 6 m, merges)
+shift it sideways, and the policy follows raceline + d_ref(s): Pure Pursuit aims at it, `e_d = d - d_ref` and the
+d_ref preview (31 points, 18 m) are in the observation. `dref_topic` gives it a local planner's path instead of 0. The
+planner is the team's A* (freshleesh/ur-racestack nuc14, `team/crates/unicorn-astar`): a grid on the raceline's Frenet
+frame 12 m ahead, around the lidar points of the team's obstacle map, smoothed by a QP; output `/behavior_strategy`
+(`local_wpnts` from the car on, state `ASTAR` or `ASTAR_BLOCKED`), the topic racestack's controllers follow.
+
+Build once. Rust with r2r; only `ur_msgs` is built as a ROS package, so the stack's own `vesc_msgs` are not duplicated:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y   # if cargo is missing
+source ~/work/unicorn-racing-2027/unicorn.sh
+src/unicorn-rl/astar/build_astar.sh            # clones nuc14 into ~/ur-racestack ($UR_RACESTACK, or give a path)
+cbuild unicorn_rl
+```
+
+Every terminal that runs the planner or `rl_node` with `dref_topic` needs, after `unicorn.sh`:
+
+```bash
+source ~/ur-racestack/ros/.msgs_unicorn/install/local_setup.bash
+```
+
+Gazebo (each terminal also after `source src/sim-gazebo/sim_env.sh`):
+
+```bash
+ros2 launch unicorn_gz_bringup bringup.launch.py map:=map_1127_1959 preset:=none detect:=false \
+    obstacles:=$UNICORN_WS/src/sim-gazebo/unicorn_gz_bringup/config/obstacles_example.yaml
+ros2 launch unicorn_rl astar.launch.py map:=map_1127_1959
+ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 policy:=e0_0.33 rl_racing_root:=$HOME/work/rl-racing \
+    use_sim_time:=true state_source:=truth dref_topic:=/behavior_strategy record:=~/rl_logs/astar
+ros2 topic echo /astar/state                  # the planner: offset, blocked_at, ms per plan
+```
+
+`astar.launch.py` starts `global_waypoints` (this map's raceline as racestack's `/global_waypoints`), `obstacle_map`
+(`/scan`, `/map`, TF `map -> gl5_laser`) and `astar_planner` with `odom_topic:=/sim/odom_truth` (arguments
+`odom_topic`, `input:=scan` for the planner's own scan memory instead of the obstacle map, `astar_args` for its
+parameters). The two planners are Rust binaries on wall time; they use the scan stamps only for TF, and `rl_node` times
+plans by their arrival on its own clock, so sim time is no problem. `preset:=none` puts the true pose on TF: with the
+emulator's error the walls move in the scan and can show up as obstacles (Detection in `src/sim-gazebo/README.md`);
+`detect:=false` drops the old `obstacle_node`, which nothing here reads.
+
+In `rl_node`:
+
+- Each plan's map points are projected onto this raceline (rl-racing `deploy.path_on_track`); the planner's own `s` is
+  only a search hint, because it measures the raceline with its own spline. The next control step uses it as d_ref:
+  the plan's `d` along it, held at the last point beyond its end and at the first point up to 1 m behind it.
+- No plan for `dref_timeout`, an empty plan or one that cannot be used (NaN, going backwards): the raceline again, with
+  a warning in the log and `dref_status` in the diagnostics.
+- `ASTAR_BLOCKED` (nothing gets through): the speed command is capped by the plan's speed at the car, which brakes to
+  a stop `stop_margin` (0.3 m) before the block. Otherwise the plan's speed is not used; `speed_max` still caps.
+- `max_lateral_error` is measured from the planned path (`d - d_ref`), so an avoidance far from the raceline is no stop.
+- The run log (rl-racing run log v4) has `d_ref`, `dref_active`, `speed_cap`; `compare_runs.py` groups these runs as
+  `+dref` and adds `e_d_rms`, the error to the path the car was told to follow.
+
+To know before a run:
+
+- The A* plans from the car on, starting at the car's `d`. The target at the car is where the car already is
+  (`e_d` near 0 there) and the avoidance is ahead of it, in the Pure Pursuit target and the preview. In training d_ref
+  was fixed to the track, so `e_d` also measured how far the car was off it; ff_controller follows the A* the same way.
+- The A* keeps the car's body about 13 cm from an obstacle when there is room (soft cost; the hard core is the half
+  width + `obstacle_margin`). The policies leave the raceline by 0.2 to 0.3 m to the outside after corners, so an
+  obstacle at a corner exit can take that clearance. `e0_0.33` stays closer to its target than `e0_0.6`; start with
+  `speed_max:=1.0` and obstacles on straights.
+- `map_1127_1959` is about 0.5 m wide except s 16 to 19 m (1.2 to 1.5 m on the left). Elsewhere a 0.3 m obstacle near
+  the raceline leaves no gap: `ASTAR_BLOCKED`, and the car stops in front of it.
+- Not done: on the car (the racestack container has no torch and no rl-racing checkout), moving obstacles (the A* has
+  no prediction).
+
 ## How the policy is mapped onto this car
 
 - **Control period 20 ms**, the policy step in training. One timer tick = one policy step; the history of past
@@ -189,12 +263,13 @@ steering link has nothing to correct. Table and reading in rl-racing `docs/trim.
   This stack has a speed loop on the VESC, so the node sends `speed = v_wheel + tau * a` with `tau = 0.18 s`, the
   first-order speed-loop time constant measured on the car (`car.yaml` `real.drivetrain.vesc_speed_tau_s`): the
   speed loop then gives about `a`. No reverse; capped at `speed_max`. `acceleration` in the message carries `a` for logging.
-- **Raceline only.** In training the target path can be shifted sideways; on the car the shift is 0, so the policy
-  follows the raceline of the map.
+- **Target path.** In training the target path is shifted sideways by d_ref events; here d_ref is 0, the raceline of
+  the map, unless `dref_topic` gives a local planner's path ([above](#obstacle-avoidance-the-teams-a-as-the-target-path)).
 - **State.** Pose, `vx`, `vy` from the state estimator (or the localization topic), `ax`, `ay` and the yaw rate from the
   IMU, the wheel speed from `/vesc/odom`, the slip from both, exactly as in the training observation.
 - **Stops.** Speed 0 / steering 0 when an input is missing or older than `max_age` (0.1 s), a value is not finite, or the
-  car is more than `max_lateral_error` (1 m) from the raceline. The next valid step starts a new episode (history refilled).
+  car is more than `max_lateral_error` (1 m) from the raceline (from the planned path with `dref_topic`). The next
+  valid step starts a new episode (history refilled).
 - **Gate.** The history restarts when the gate starts passing the command (`cmd_gate` `auto`, racestack `Autonomous`), so
   the actions the car did not execute are not in it. MPPI dropped its reset on the racestack gate (d96f37b) because its
   warm start made the command dip; if the RL command dips at engage too, set `gate_topic:=''` in `racestack.yaml`.
@@ -220,5 +295,6 @@ RL_RACING=~/rl-racing python -m pytest src/unicorn-rl/unicorn_rl/test
 ```
 
 They check the IMU mount rotation, the gate edge, the input checks and stops, the history restart, drive a lap
-of `map_1127_1959` with a kinematic car through the node logic, and run the online trim against a car with a
-steering offset (run-log metadata, saved trim file, diagnostics).
+of `map_1127_1959` with a kinematic car through the node logic, run the online trim against a car with a
+steering offset (run-log metadata, saved trim file, diagnostics), and drive around an A*-like plan: the car follows it,
+a blocked plan stops it in front of the block, and without plans the target is the raceline again.

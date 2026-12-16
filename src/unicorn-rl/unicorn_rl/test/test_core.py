@@ -284,3 +284,198 @@ def test_trim_online_records_its_state_and_saves_a_trim_file(deploy, ref, tmp_pa
     diag = core.diagnostics({**loop.last, 'trim': {'mode': trim.mode, **trim.last}})
     json.loads(json.dumps(diag, allow_nan=False))
     assert diag['trim_mode'] == 'online' and diag['trim_w_steer'] == 1.0
+
+
+# ── local planner path as d_ref (dref_topic, ur-racestack A* /behavior_strategy) ──────────────────
+
+class _FakeDriver:
+    """set_dref_xy / clear_dref only: what PlanFollower calls. The planner's s is taken as ours."""
+
+    def __init__(self):
+        self.target = None
+
+    def set_dref_xy(self, x, y, s):
+        if any(not math.isfinite(v) for v in (*x, *y, *s)):
+            raise ValueError('NaN in the path')
+        self.target = (list(x), list(y))
+        return list(s), [0.0] * len(s)
+
+    def clear_dref(self):
+        self.target = None
+
+
+def _plan(s0=3.0, n=11, step=0.1, vx=1.0, state='ASTAR', lap=25.0):
+    s = [(s0 + k * step) % lap for k in range(n)]
+    v = vx if isinstance(vx, list) else [vx] * n
+    return core.LocalPlan(x=[float(k) for k in range(n)], y=[0.0] * n, s=s, vx=v, state=state)
+
+
+def test_plan_follower_uses_the_newest_plan_and_times_out():
+    drv = _FakeDriver()
+    f = core.PlanFollower(drv, lap=25.0, timeout=0.3)
+    f.update(0.0)
+    assert f.status == 'waiting' and drv.target is None
+    f.set_plan(_plan(), 0.0)
+    f.set_plan(_plan(s0=4.0), 0.02)  # two before a tick: the newer one is used
+    f.update(0.02)
+    assert f.status == 'following' and f.points == 11 and drv.target is not None
+    assert f.age(0.12) == pytest.approx(0.1)
+    f.update(0.3)
+    assert f.status == 'following'
+    f.update(0.33)  # 0.31 s after the last plan
+    assert f.status == 'timeout' and drv.target is None and math.isnan(f.age(0.33))
+    f.set_plan(_plan(), 1.0)
+    f.update(1.0)
+    f.set_plan(core.LocalPlan([], [], [], [], 'ASTAR'), 1.02)
+    f.update(1.02)
+    assert f.status == 'empty' and drv.target is None
+
+
+def test_plan_follower_rejects_a_bad_plan_and_drops_the_old_target():
+    drv = _FakeDriver()
+    f = core.PlanFollower(drv, lap=25.0)
+    f.set_plan(_plan(), 0.0)
+    f.update(0.0)
+    bad = _plan()
+    bad.x[3] = math.nan
+    f.set_plan(bad, 0.02)
+    f.update(0.02)
+    assert f.status == 'rejected' and f.rejected == 1 and 'NaN' in f.error and drv.target is None
+    short = _plan()
+    short.vx = short.vx[:3]
+    f.set_plan(short, 0.04)
+    f.update(0.04)
+    assert f.status == 'rejected' and f.rejected == 2
+    with pytest.raises(ValueError):
+        core.PlanFollower(drv, lap=25.0, timeout=0.0)
+
+
+def test_plan_follower_caps_speed_only_while_blocked():
+    """ASTAR_BLOCKED: the cap is the planned speed at the car (here braking 1.0 -> 0 over 1 m, across the
+    lap end); ASTAR: no cap (the policy keeps its own speed)."""
+    drv = _FakeDriver()
+    f = core.PlanFollower(drv, lap=25.0)
+    vx = [1.0 - 0.1 * k for k in range(11)]
+    f.set_plan(_plan(s0=24.5, vx=vx, state='ASTAR'), 0.0)
+    f.update(0.0)
+    assert f.speed_cap(24.7) == math.inf and not f.blocked
+    f.set_plan(_plan(s0=24.5, vx=vx, state='ASTAR_BLOCKED'), 0.02)
+    f.update(0.02)
+    assert f.blocked
+    assert f.speed_cap(24.75) == pytest.approx(0.75)
+    assert f.speed_cap(0.05) == pytest.approx(0.45)   # past the lap end: s wrapped to 0
+    assert f.speed_cap(24.0) == pytest.approx(1.0)    # behind the first point: its speed
+    assert f.speed_cap(2.0) == pytest.approx(0.0)     # past the last point: its speed
+    assert f.speed_cap(None) == pytest.approx(0.0)    # car not located yet: the lowest
+    f.update(1.0)
+    assert f.status == 'timeout' and f.speed_cap(24.75) == math.inf
+
+
+def _astar_like(ft, s_car, d_car, obstacle_s=12.0, side=0.3, horizon=8.0, ds=0.1, v=1.0, blocked=False):
+    """A plan as A* gives it: from the car (its d) on, 0.1 m apart, a smooth step to `side` around obstacle_s,
+    map-frame points; blocked: speed braking to 0 at obstacle_s - 0.5."""
+    import torch
+
+    def q(x):
+        x = min(max(x, 0.0), 1.0)
+        return 10 * x ** 3 - 15 * x ** 4 + 6 * x ** 5
+    n = round(horizon / ds) + 1
+    s = [(s_car + k * ds) % ft.lap for k in range(n)]
+
+    def target(a):  # a: unwrapped s
+        return side * (q((a - (obstacle_s - 3.0)) / 2.0) - q((a - (obstacle_s + 1.0)) / 2.0))
+    d, vx = [], []
+    for k in range(n):
+        a = s_car + k * ds
+        d.append(target(a) + (d_car - target(s_car)) * (1.0 - q(k * ds / 1.5)))  # from the car's d onto the path
+        stop = obstacle_s - 0.5 - a
+        vx.append(min(v, math.sqrt(max(0.0, 2.0 * 3.0 * stop))) if blocked else v)
+    p, _ = ft.point_at(torch.tensor(s, dtype=torch.float64), torch.tensor(d, dtype=torch.float64))
+    return core.LocalPlan(x=p[:, 0].tolist(), y=p[:, 1].tolist(), s=s, vx=vx,
+                          state='ASTAR_BLOCKED' if blocked else 'ASTAR')
+
+
+def _drive_with_planner(loop, ref, seconds, plan_fn, t0=0.0, s0=6.0, state=None):
+    """Kinematic car; every 0.05 s (the scan rate) a new plan from plan_fn(s_car, d_car) unless it returns None."""
+    import torch
+    from rl_racing.common.frenet import FrenetTrack
+    ft = FrenetTrack(ref, device='cpu', dtype=torch.float64)
+    if state is None:
+        x, y, yaw = _on_raceline(ref, s=s0)
+        v = delta = 0.0
+    else:
+        x, y, yaw, v, delta = state
+    L, dt, t = 0.33, 0.02, t0
+    rows = []
+    while t < t0 + seconds - 1e-9:
+        if round(t / dt) % 3 == 0 and loop.last.get('s') is not None:
+            plan = plan_fn(ft, loop.last['s'], loop.last['d'])
+            if plan is not None:
+                loop.plan.set_plan(plan, t)
+        r = v * math.tan(delta) / L
+        loop.set_state(core.State(x, y, yaw, v, 0.0, r), t)
+        loop.set_imu(core.Imu(0.0, v * r, r), t)
+        loop.set_wheel(v, t)
+        c = loop.tick(t)
+        assert c.valid, c.reason
+        rows.append({**loop.last, 't': t, 'cmd_speed': c.speed})
+        delta += (c.steer - delta) * dt / 0.06
+        v += (c.speed - v) * dt / loop.driver.tau
+        x, y, yaw = x + v * math.cos(yaw) * dt, y + v * math.sin(yaw) * dt, yaw + v * math.tan(delta) / L * dt
+        t += dt
+    return rows, (x, y, yaw, v, delta)
+
+
+def test_loop_follows_an_astar_path_brakes_when_blocked_and_falls_back(deploy, ref):
+    """dref_topic: the car goes 0.3 m to the side around s 12 and back, the target is what the plan says, a
+    blocked plan stops the car in front of the block, and without plans the target is the raceline again."""
+    import json
+    drv = deploy.RlDriver(_const_policy(deploy), ref)
+    plan = core.PlanFollower(drv, ref.lap_length, timeout=0.3)
+    loop = core.ControlLoop(drv, deploy, speed_max=1.5, max_lateral_error=0.2, plan=plan)
+    rows, st = _drive_with_planner(loop, ref, 8.0, lambda ft, s, d: _astar_like(ft, s, d))
+    near = [r for r in rows if 11.0 < r['s'] < 12.5]
+    assert near and min(r['d'] for r in near) > 0.2, 'did not go around'
+    assert max(abs(r['d'] - r['d_ref']) for r in rows) < 0.1
+    assert all(r['dref_active'] for r in rows[5:]) and rows[-1]['speed_cap'] == 1.5
+    # each plan starts at the car's d, so a small overshoot after the bend stays in the target for a while
+    after = [r for r in rows if 17.0 < r['s'] < 18.0]
+    assert after and max(abs(r['d']) for r in after) < 0.05, 'did not come back to the raceline'
+
+    # blocked: obstacle 3 m ahead of where the car is now; the speed cap brakes it to a stop before it
+    s_block = rows[-1]['s'] + 3.0
+    rows_b, st = _drive_with_planner(loop, ref, 4.0, lambda ft, s, d: _astar_like(
+        ft, s, d, obstacle_s=s_block if s_block > s else s_block + ft.lap, side=0.0, blocked=True),
+        t0=8.0, state=st)
+    assert rows_b[-1]['speed_cap'] < 0.05 and rows_b[-1]['vx'] < 0.1
+    travelled = (rows_b[-1]['s'] - rows[-1]['s']) % ref.lap_length
+    assert 1.5 < travelled < 3.0, f'stopped after {travelled:.2f} m, the block is 3 m ahead'
+
+    # the planner stops: after the timeout the target is the raceline and the cap is speed_max
+    rows_c, _ = _drive_with_planner(loop, ref, 1.0, lambda ft, s, d: None, t0=12.0, state=st)
+    assert plan.status == 'timeout' and rows_c[-1]['speed_cap'] == 1.5
+    assert rows_c[-1]['d_ref'] == 0.0 and not rows_c[-1]['dref_active']
+    diag = core.diagnostics({**loop.last, 'dref': plan.diagnostics(13.0)})
+    json.loads(json.dumps(diag, allow_nan=False))
+    assert diag['dref_status'] == 'timeout' and diag['dref_received'] > 100
+
+
+def test_loop_off_track_is_measured_from_the_planned_path(deploy, ref):
+    """With a plan 0.6 m to the side, a car on that path is not off track (max_lateral_error 0.3); on the
+    raceline it is."""
+    drv = deploy.RlDriver(_const_policy(deploy), ref)
+    plan = core.PlanFollower(drv, ref.lap_length)
+    loop = core.ControlLoop(drv, deploy, speed_max=1.0, max_lateral_error=0.3, plan=plan)
+    import torch
+    from rl_racing.common.frenet import FrenetTrack
+    ft = FrenetTrack(ref, device='cpu', dtype=torch.float64)
+    s = [16.0 + 0.1 * k for k in range(40)]
+    p, _ = ft.point_at(torch.tensor(s, dtype=torch.float64), torch.full((40,), 0.6, dtype=torch.float64))
+    plan.set_plan(core.LocalPlan(p[:, 0].tolist(), p[:, 1].tolist(), s, [1.0] * 40, 'ASTAR'), 0.0)
+    for d, ok in ((0.6, True), (0.0, False)):
+        x, y, yaw = _on_raceline(ref, s=16.5, d=d)
+        loop.set_state(core.State(x, y, yaw, 1.0, 0.0, 0.0), 0.0)
+        loop.set_imu(core.Imu(0.0, 0.0, 0.0), 0.0)
+        loop.set_wheel(1.0, 0.0)
+        c = loop.tick(0.0)
+        assert c.valid == ok and (ok or c.reason == 'off_track')

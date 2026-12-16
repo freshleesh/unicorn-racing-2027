@@ -6,11 +6,15 @@ The trim (rl-racing `rl_racing.common.trim`: online steering-link and speed-loop
 untouched) runs inside the driver; here are only its run-log metadata (`trim_meta`), saving its estimates
 (`TrimSaver`) and the flat diagnostics (`diagnostics`).
 
+A local planner's path (ur-racestack's A*, `/behavior_strategy`) becomes the policy's d_ref, its target path
+around obstacles, through `PlanFollower` (`dref_topic`).
+
 The observation, the policy and the action conventions are not here: they come from
 `rl_racing.common.deploy` (repository nhg0209/rl-racing), the same code the policy was trained with.
 """
 from __future__ import annotations
 
+import itertools
 import math
 import os
 import sys
@@ -133,6 +137,123 @@ class Command:
 STOP = (0.0, 0.0, 0.0)
 
 
+@dataclass
+class LocalPlan:
+    """A local planner's path as ur-racestack's BehaviorStrategy carries it (`local_wpnts`, from the car on):
+    map-frame points, the planner's own raceline s of each (a search hint: rl-racing `deploy.path_on_track`
+    projects the points onto this raceline), the planned speed and the planner's state."""
+    x: list
+    y: list
+    s: list
+    vx: list
+    state: str = ''
+
+
+class PlanFollower:
+    """d_ref from a local planner: the newest plan is the driver's target path (`RlDriver.set_dref_xy`), as the
+    policy's d_ref events were in training (the Pure Pursuit target, e_d = d - d_ref, the d_ref preview).
+
+    A plan older than `timeout` [s] (receive time on the node clock), an empty one or one that cannot be used
+    puts the target back on the raceline (`status` says why). While the planner says the way is blocked (its
+    state in `blocked_states`), the speed command is capped by the planned speed at the car: the plan brakes to
+    a stop in front of the block (A* `a_brake`, `stop_margin`). Otherwise the planned speed is not used: the
+    policy keeps its own speed under speed_max.
+
+    The A* plan starts at the car (its d), so right after an obstacle appears the target path starts where the
+    car already is and bends away ahead of it; on a free track the plan is the raceline (d_ref = 0).
+    """
+
+    def __init__(self, driver, lap: float, timeout: float = 0.3, blocked_states=('ASTAR_BLOCKED',)):
+        if timeout <= 0.0:
+            raise ValueError(f'dref_timeout {timeout} must be > 0')
+        self.driver = driver
+        self.lap = float(lap)
+        self.timeout = float(timeout)
+        self.blocked_states = tuple(blocked_states)
+        self.pending = None
+        self.t_plan = None
+        self.state = ''
+        self.status = 'waiting'
+        self.error = ''
+        self.points = 0
+        self.received = self.rejected = 0
+        self._u = self._vx = None
+        self._s0 = 0.0
+
+    def set_plan(self, plan: LocalPlan, t: float):
+        """From the subscription; used at the next `update` (on the control timer, the driver's thread)."""
+        self.pending = (plan, t)
+        self.received += 1
+
+    def _clear(self, status: str):
+        self.driver.clear_dref()
+        self._u = self._vx = None
+        self.t_plan = None
+        self.state = ''
+        self.points = 0
+        self.status = status
+
+    def _apply(self, plan: LocalPlan, t: float):
+        n = len(plan.x)
+        if n == 0:
+            self._clear('empty')
+            return
+        if not (len(plan.y) == len(plan.s) == len(plan.vx) == n):
+            self.rejected += 1
+            self.error = f'local_wpnts fields of different length ({n}, {len(plan.y)}, {len(plan.s)}, {len(plan.vx)})'
+            self._clear('rejected')
+            return
+        try:
+            s, _d = self.driver.set_dref_xy(plan.x, plan.y, plan.s)
+        except ValueError as e:  # a path the deploy code refuses (NaN, s going backwards, ...): back to the raceline
+            self.rejected += 1
+            self.error = str(e)
+            self._clear('rejected')
+            return
+        half = 0.5 * self.lap
+        u = [0.0, *itertools.accumulate(((b - a + half) % self.lap) - half for a, b in itertools.pairwise(s))]
+        self._s0, self._u = float(s[0]), [float(x) for x in u]
+        self._vx = [max(0.0, float(v)) if math.isfinite(v) else 0.0 for v in plan.vx]
+        self.t_plan, self.state, self.points, self.status, self.error = t, str(plan.state), n, 'following', ''
+
+    def update(self, now: float):
+        """Once per control tick, before the driver step: use a new plan, or drop one that got too old."""
+        if self.pending is not None:
+            plan, t = self.pending
+            self.pending = None
+            self._apply(plan, t)
+        if self.t_plan is not None and now - self.t_plan > self.timeout:
+            self._clear('timeout')
+
+    @property
+    def blocked(self) -> bool:
+        return self._u is not None and self.state in self.blocked_states
+
+    def speed_cap(self, s_car: float | None) -> float:
+        """[m/s] the planned speed at the car while blocked (the lowest planned speed if the car's s is not known
+        yet), else inf."""
+        if not self.blocked:
+            return math.inf
+        if s_car is None or not math.isfinite(s_car):
+            return min(self._vx)
+        du = ((s_car - self._s0 + 0.5 * self.lap) % self.lap) - 0.5 * self.lap
+        u, vx = self._u, self._vx
+        if du <= u[0]:
+            return vx[0]
+        for k in range(1, len(u)):
+            if du <= u[k]:
+                f = (du - u[k - 1]) / max(u[k] - u[k - 1], 1e-9)
+                return vx[k - 1] + f * (vx[k] - vx[k - 1])
+        return vx[-1]
+
+    def age(self, now: float) -> float:
+        return now - self.t_plan if self.t_plan is not None else math.nan
+
+    def diagnostics(self, now: float) -> dict:
+        return {'status': self.status, 'state': self.state, 'age': self.age(now), 'points': self.points,
+                'received': self.received, 'rejected': self.rejected, 'blocked': self.blocked, 'error': self.error}
+
+
 class ControlLoop:
     """One tick: freshness checks -> CarMeasurement -> RlDriver.step -> command, or a stop with a reason.
 
@@ -143,10 +264,14 @@ class ControlLoop:
 
     `recorder` (optional, `rl_racing.common.runlog.RunLogWriter`) gets one row per tick that had a full
     measurement: what was measured, what the policy asked for and what was actually sent.
+
+    `plan` (optional `PlanFollower`): a local planner's path as the target (d_ref) and, while it is blocked,
+    a lower speed cap. `max_lateral_error` then applies to the distance from that path (d - d_ref), so an
+    avoidance far to the side of the raceline is not "off track".
     """
 
     def __init__(self, driver, deploy, *, max_age: float = 0.1, speed_max: float = math.inf,
-                 max_lateral_error: float = 1.0, yaw_rate_source: str = 'imu', recorder=None):
+                 max_lateral_error: float = 1.0, yaw_rate_source: str = 'imu', recorder=None, plan=None):
         if yaw_rate_source not in ('imu', 'state'):
             raise ValueError(f'yaw_rate_source {yaw_rate_source!r} (imu | state)')
         self.driver = driver
@@ -161,6 +286,8 @@ class ControlLoop:
         self.solve_ms_max = 0.0
         self._was_valid = False
         self.recorder = recorder
+        self.plan = plan
+        self._s_last = None
 
     def set_state(self, s: State, t: float):
         self.state, self.t_state = s, t
@@ -204,7 +331,16 @@ class ControlLoop:
         if self.recorder is not None:
             self.recorder.close()
 
+    def speed_cap(self) -> float:
+        """This tick's cap on the speed command: speed_max, lowered while the local planner is blocked."""
+        cap = self.speed_max
+        if self.plan is not None:
+            cap = min(cap, self.plan.speed_cap(self._s_last))
+        return cap
+
     def tick(self, now: float) -> Command:
+        if self.plan is not None:
+            self.plan.update(now)
         problem = self._input_problem(now)
         if problem:
             return self._stop(problem)
@@ -213,11 +349,14 @@ class ControlLoop:
             return self._stop('nonfinite_input')
         if not self._was_valid:
             self.driver.reset()
+        cap = self.speed_cap()
         t0 = time.perf_counter()
-        out = self.driver.step(m, v_max=self.speed_max)
+        out = self.driver.step(m, v_max=cap)
         solve_ms = 1e3 * (time.perf_counter() - t0)
         self.solve_ms_max = max(self.solve_ms_max, solve_ms)
-        if abs(out['d']) > self.max_lateral_error:
+        out['speed_cap'] = cap
+        self._s_last = out['s']
+        if abs(out['d'] - out.get('d_ref', 0.0)) > self.max_lateral_error:
             return self._record(now, m, out, self._stop('off_track'))
         if not all(math.isfinite(out[k]) for k in ('speed', 'steer', 'accel')):
             return self._record(now, m, None, self._stop('nonfinite_output'))

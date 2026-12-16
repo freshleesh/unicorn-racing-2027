@@ -3,9 +3,11 @@
     ros2 launch unicorn_rl rl.launch.py map:=map_1127_1959 [policy:=e0_0.33|e0_0.6|<path .pt>] [speed_max:=1.0]
         [record:=~/rl_logs] [explore_sigma:=0.05] [adapter:=false]
         [trim:=off|fixed|online] [trim_file:=~/trims/gazebo.json] [trim_parts:=steer,speed] [trim_save:=<path>]
+        [dref_topic:=/behavior_strategy] [dref_timeout:=0.3]
 
 Needs low_level (cmd_gate, VESC, IMU), a localization publishing /locest/odometry, the rl-racing checkout
 ($RL_RACING or rl_racing_root) and torch in the Python env. See src/unicorn-rl/README.md.
+dref_topic: follow a local planner's path around obstacles (astar.launch.py starts ur-racestack's A*; needs ur_msgs).
 """
 import os
 
@@ -34,7 +36,8 @@ def _nodes(context):
               'record': arg('record'), 'explore_sigma': float(arg('explore_sigma')),
               'adapter': arg('adapter').lower() in ('1', 'true'),
               'trim': arg('trim'), 'trim_file': arg('trim_file'), 'trim_parts': arg('trim_parts'),
-              'trim_save': arg('trim_save')}
+              'trim_save': arg('trim_save'),
+              'dref_topic': arg('dref_topic'), 'dref_timeout': float(arg('dref_timeout'))}
     overrides = arg('overrides')
     nodes = [Node(package='unicorn_rl', executable='rl_node', name='rl', output='screen',
                   parameters=[arg('params')] + ([overrides] if overrides else []) + [params])]
@@ -65,6 +68,10 @@ def generate_launch_description():
         DeclareLaunchArgument('trim_file', default_value='', description='trim file (estimate_trims.py or trim_save output)'),
         DeclareLaunchArgument('trim_parts', default_value='steer,speed', description='loops the trim corrects'),
         DeclareLaunchArgument('trim_save', default_value='', description='write the trim estimates here (every 30 s, on exit)'),
+        DeclareLaunchArgument('dref_topic', default_value='',
+                              description='local planner path to follow (ur_msgs/BehaviorStrategy, e.g. /behavior_strategy); '
+                                          'empty: the raceline'),
+        DeclareLaunchArgument('dref_timeout', default_value='0.3', description='[s] no plan for that long: back to the raceline'),
         DeclareLaunchArgument('state_source', default_value='estimate',
                               description='estimate (state estimator) | truth (simulator) | topic (state_topic)'),
         DeclareLaunchArgument('state_topic', default_value='', description='odometry topic for state_source:=topic'),

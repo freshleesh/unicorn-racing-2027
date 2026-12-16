@@ -23,6 +23,7 @@ setup(
     entry_points={
         'console_scripts': [
             'rl_node = unicorn_rl.rl_node:main',
+            'global_waypoints = unicorn_rl.global_waypoints:main',
         ],
     },
 )

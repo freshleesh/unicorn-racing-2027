@@ -21,6 +21,13 @@ policy was trained on, the policy untouched. The estimators always run; `trim` s
   trim:=online         start from trim_file (or nominal) and blend in the running estimates
   trim_parts:=steer,speed   which loops to correct
   trim_save:=<path>    write the estimates as a trim file every 30 s and on shutdown (next run's trim_file)
+
+Local planner (obstacle avoidance; ur-racestack's A*, src/unicorn-rl/astar): the plan becomes the policy's d_ref,
+the target path it was trained to follow (Pure Pursuit target, e_d = d - d_ref, the d_ref preview):
+  dref_topic:=/behavior_strategy   ur_msgs/BehaviorStrategy; local_wpnts are projected onto the raceline
+  dref_timeout:=0.3    [s] no plan for that long: the target is the raceline again
+  while the plan's state is ASTAR_BLOCKED the speed command is capped by the plan's speed at the car
+  (dref_blocked_states). Needs ur_msgs in the environment (astar/build_astar.sh builds it).
 """
 from __future__ import annotations
 
@@ -76,6 +83,18 @@ class RlNode(Node):
         trim_save = p('trim_save', '').value
         self.trim_saver = core.TrimSaver(trim, trim_save, float(p('trim_save_period', 30.0).value)) if trim_save else None
         speed_max = float(p('speed_max', 1.0).value)
+        dref_topic = p('dref_topic', '').value
+        plan = None
+        if dref_topic:
+            try:
+                from ur_msgs.msg import BehaviorStrategy
+            except ImportError as e:
+                raise RuntimeError(
+                    f'dref_topic:={dref_topic} needs ur_msgs: build it with src/unicorn-rl/astar/build_astar.sh and '
+                    'source <ur-racestack>/ros/.msgs_unicorn/install/local_setup.bash in this terminal') from e
+            blocked = [x.strip() for x in p('dref_blocked_states', 'ASTAR_BLOCKED').value.split(',') if x.strip()]
+            plan = core.PlanFollower(driver, ref.lap_length, timeout=float(p('dref_timeout', 0.3).value),
+                                     blocked_states=blocked)
         recorder = None
         record_dir = p('record', '').value
         if record_dir:
@@ -89,8 +108,11 @@ class RlNode(Node):
                     'trim': core.trim_meta(trim, trim_file),
                     'yaw_rate_source': p('yaw_rate_source', 'imu').value,
                     'state_topic': p('state_topic', '/state_estimator/odom').value,
+                    'dref': ({'topic': dref_topic, 'timeout': plan.timeout, 'blocked_states': list(plan.blocked_states)}
+                             if plan is not None else {}),
                     'constants': deploy.deploy_constants(), 'started': time.strftime('%Y-%m-%dT%H:%M:%S')}
-            prefix = f'{policy_name or "policy"}_{time.strftime("%Y%m%d_%H%M%S")}'
+            stem = os.path.splitext(os.path.basename(policy_name))[0] or 'policy'  # policy:= may be a .pt path
+            prefix = f'{stem}_{time.strftime("%Y%m%d_%H%M%S")}'
             chunk = max(1, round(float(p('record_chunk_s', 30.0).value) / deploy.CONTROL_PERIOD_S))
             recorder = runlog.RunLogWriter(os.path.expanduser(record_dir), prefix, meta, chunk_rows=chunk)
         self.loop = core.ControlLoop(
@@ -99,7 +121,7 @@ class RlNode(Node):
             speed_max=speed_max,
             max_lateral_error=float(p('max_lateral_error', 1.0).value),
             yaw_rate_source=p('yaw_rate_source', 'imu').value,
-            recorder=recorder)
+            recorder=recorder, plan=plan)
         self.base_frame = p('base_frame', 'base_link').value
         self.imu_mount = None
 
@@ -131,6 +153,11 @@ class RlNode(Node):
                 'drive with trim:=off record:=..., run estimate_trims.py on it and pass that file as trim_file')
         if recorder is not None:
             self.get_logger().info(f'recording to {recorder.folder}/{recorder.prefix}_NNNN.npz')
+        if plan is not None:
+            self.get_logger().info(
+                f'd_ref from {dref_topic} (local_wpnts; raceline again after {plan.timeout} s without a plan; '
+                f'speed capped by the plan while {list(plan.blocked_states)}); max_lateral_error is from that path')
+        self.dref_status = None
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -143,6 +170,10 @@ class RlNode(Node):
         self.create_subscription(Odometry, p('wheel_topic', '/vesc/odom').value, self.on_wheel,
                                  qos_profile_sensor_data)
         self.create_subscription(Empty, '/rl/reset', lambda _m: self.loop.reset(), 10)
+        if plan is not None:  # best effort: matches a reliable or a best-effort publisher; only the newest plan counts
+            self.create_subscription(BehaviorStrategy, dref_topic, self.on_plan,
+                                     QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT,
+                                                durability=DurabilityPolicy.VOLATILE))
         gate_topic = p('gate_topic', '/cmd_gate/mode').value
         self.gate = core.GateEdge(p('gate_engaged_prefix', 'auto').value)
         if gate_topic:
@@ -186,6 +217,11 @@ class RlNode(Node):
     def on_wheel(self, m: Odometry):
         self.loop.set_wheel(m.twist.twist.linear.x, self.now())
 
+    def on_plan(self, m):
+        w = m.local_wpnts  # receive time on our clock: the team's nodes stamp with wall time, also in simulation
+        self.loop.plan.set_plan(core.LocalPlan(x=[p.x_m for p in w], y=[p.y_m for p in w], s=[p.s_m for p in w],
+                                               vx=[p.vx_mps for p in w], state=m.state), self.now())
+
     def on_gate(self, m: String):
         if self.gate.update(m.data):
             self.get_logger().info(f'gate engaged ({m.data!r}): policy history restarts')
@@ -207,6 +243,14 @@ class RlNode(Node):
         out.drive.acceleration = float(cmd.accel)
         self.pub.publish(out)
         self.last_cmd = cmd
+        plan = self.loop.plan
+        if plan is not None and plan.status != self.dref_status:
+            self.dref_status = plan.status
+            msg = {'following': 'd_ref: following the local planner', 'timeout': 'd_ref: no plan for '
+                   f'{plan.timeout} s, back to the raceline', 'empty': 'd_ref: empty plan, back to the raceline',
+                   'rejected': f'd_ref: plan refused ({plan.error}), back to the raceline'}.get(plan.status)
+            if msg:
+                (self.get_logger().info if plan.status == 'following' else self.get_logger().warn)(msg)
 
     def publish_diagnostics(self):
         d = dict(self.loop.last)
@@ -215,6 +259,8 @@ class RlNode(Node):
         d['trim'] = {'mode': self.trim.mode, **self.trim.last}  # also while stopped: the last estimates
         if self.loop.recorder is not None:
             d['recorded_rows'] = self.loop.recorder.total_rows
+        if self.loop.plan is not None:
+            d['dref'] = self.loop.plan.diagnostics(self.now())
         self.diag_pub.publish(String(data=json.dumps(core.diagnostics(d))))
 
     def save_trim_periodically(self):
@@ -231,6 +277,10 @@ def main():
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except Exception:
+        if rclpy.ok():
+            raise
+        # SIGTERM (the launch, `timeout`) shut the context down while spinning: rclpy raises RCLError, not the above
     finally:
         # A second Ctrl-C, or the same signal sent again by the launch and by `timeout` to the process group, must not
         # interrupt writing the last run-log chunk and the trim file.
