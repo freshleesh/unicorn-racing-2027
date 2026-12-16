@@ -252,6 +252,17 @@ To know before a run:
   `speed_max:=1.0` and obstacles on straights.
 - `map_1127_1959` is about 0.5 m wide except s 16 to 19 m (1.2 to 1.5 m on the left). Elsewhere a 0.3 m obstacle near
   the raceline leaves no gap: `ASTAR_BLOCKED`, and the car stops in front of it.
+- Until 2026-12-16 the simulated lidar saw the car's own front wheels (about 400 of 1500 beams at 6 to 20 cm): the
+  obstacle map kept them as an obstacle at the car's nose and the plan jumped 10 to 60 cm between scans (21 % of
+  frames over 10 cm with the car standing still). The car model now hides its own visuals from its lidar
+  (`visibility_flags` / `visibility_mask` in `unicorn_f110.sdf.xacro`). On a closed-loop bench with the team's
+  obstacle map and A* (pure pursuit on the plan, the map's walls ray-cast), the wheels in the scan took the plan's
+  scan-to-scan change (p90, first 4 m) from 5 to 35 cm and the steering reversals from 4.5 to 15 per second; the
+  emulator's TF noise alone and looser or stiffer cost settings changed little (looser: less clearance, the side
+  choice near an obstacle wavered more). `/astar/state` `blocked_cells` changing a lot with the car standing still is
+  the sign of such input noise. The bench is `astar/bench/run_bench.sh` (it builds against `$UR_RACESTACK`'s crates
+  in `~/.cache`, conditions as environment variables, see `osc_lab.rs`), e.g.
+  `astar/bench/run_bench.sh map_1127_1959 -- base "OBST=14.3,0,0.15" soft "OBST=14.3,0,0.15 P=w_soft=1.5"`.
 - Not done: on the car (the racestack container has no torch and no rl-racing checkout), moving obstacles (the A* has
   no prediction).
 

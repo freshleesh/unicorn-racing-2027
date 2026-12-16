@@ -40,6 +40,11 @@
   <xacro:arg name="sensors"      default="true"/>
   <xacro:arg name="static_model" default="false"/>
   <xacro:property name="with_sensors" value="$(arg sensors)"/>
+  <!-- Visibility flag of the car's own visuals, masked out of its lidar. The scan plane (0.087 m) cuts the front
+       wheels (radius 0.05 m): without the mask about 400 of the 1500 beams (+-40..80 deg) hit them at 6-20 cm, the
+       obstacle map keeps them as an obstacle at the car's nose, and the A* plan jumped 10-60 cm between scans
+       (2026-12-16, rl-stack A* runs). The GUI camera sees all flags. -->
+  <xacro:property name="car_visual_flags" value="1"/>
   <xacro:property name="is_static"    value="$(arg static_model)"/>
   <xacro:arg name="lidar_topic" default="scan"/>
   <xacro:arg name="motor_topic"      default="/vesc/commands/motor/speed"/>
@@ -164,6 +169,7 @@
         <xacro:no_friction_surface/>
       </collision>
       <visual name="${name}_visual">
+        <visibility_flags>${car_visual_flags}</visibility_flags>
         <pose>0 0 0 1.5707963267948966 0 0</pose>
         <geometry><cylinder><radius>${r_w}</radius><length>${w_w}</length></cylinder></geometry>
         <material>
@@ -205,6 +211,7 @@
                             ixx="${ixx_b}" iyy="${iyy_b}" izz="${izz_b}"/>
 
       <visual name="body_visual">
+        <visibility_flags>${car_visual_flags}</visibility_flags>
         <pose>${wb/2.0} 0 ${r_w + bh/2.0} 0 0 0</pose>
         <geometry><box><size>${veh_l} ${veh_w} ${bh}</size></box></geometry>
         <material>
@@ -226,6 +233,7 @@
       <xacro:inertial_block m="${m_l}" x="0" y="0" z="0"
                             ixx="${lidar_ixx}" iyy="${lidar_iyy}" izz="${lidar_izz}"/>
       <visual name="laser_visual">
+        <visibility_flags>${car_visual_flags}</visibility_flags>
         <geometry><cylinder><radius>0.026</radius><length>0.05</length></cylinder></geometry>
         <material>
           <ambient>0.35 0.28 0.05 1</ambient>
@@ -240,6 +248,8 @@
         <always_on>true</always_on>
         <visualize>false</visualize>
         <lidar>
+          <!-- the car's own visuals carry flag 1: the lidar does not see its own wheels and body -->
+          <visibility_mask>${0xFFFFFFFF - car_visual_flags}</visibility_mask>
           <scan>
             <horizontal>
               <samples>$(arg lidar_samples)</samples>
