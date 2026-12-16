@@ -41,6 +41,16 @@ elif ! ls /usr/lib/llvm-*/lib/libclang*.so* /usr/lib/x86_64-linux-gnu/libclang*.
   echo "  conda install -n $(basename "$CONDA_PREFIX") -c conda-forge libclang   # check with --dry-run first" >&2
   exit 1
 fi
+# bindgen's libclang also needs clang's own headers (stdbool.h, stddef.h). conda-forge's libclang13 and a system
+# libclang without libclang-common-*-dev come without them ("'stdbool.h' file not found"): use the C compiler's.
+if [ -z "$BINDGEN_EXTRA_CLANG_ARGS" ] && \
+    ! ls "$CONDA_PREFIX"/lib/clang/*/include/stdbool.h /usr/lib/llvm-*/lib/clang/*/include/stdbool.h > /dev/null 2>&1; then
+  inc="$(${CC:-cc} -print-file-name=include)"
+  if [ -f "$inc/stdbool.h" ]; then
+    export BINDGEN_EXTRA_CLANG_ARGS="-isystem $inc"
+    echo "clang builtin headers not found: bindgen uses $inc"
+  fi
+fi
 
 MSGS="$UR/ros/.msgs_unicorn"
 mkdir -p "$MSGS/src"
