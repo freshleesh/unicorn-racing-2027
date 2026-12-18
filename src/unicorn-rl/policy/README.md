@@ -7,6 +7,7 @@ rl-racing `scripts/tools/export_policy.py` (commands in `../README.md`) and copy
 | Name | Sweep config | Meaning | Validation (900 runs, sweep `main`, 2026-12) |
 |---|---|---|---|
 | `e0_0.33` | `e0_0.33_s102` | Reward error distance e0 = 0.33 m: more accurate | finish 100 %, lap 32.04 s, lateral RMS 0.083 m |
+| `e0_0.33_mirror` | `e0_0.33_s102` + `--mirror-prob 0.5` | Same as `e0_0.33`, trained with left-right mirrored episodes (half of the envs) so it has no left/right bias | normal direction: finish 100 %, lap 32.10 s, lateral RMS 0.086 m; mirrored track: lap 33.60 s, lateral RMS 0.075 m (906 runs each, eval_suite, 2026-12, Isaac only; Gazebo not yet checked) |
 | `e0_0.6` | `e0_0.6_s101` | e0 = 0.6 m: tolerates more lateral error, faster | finish 100 %, lap 31.76 s, lateral RMS 0.113 m |
 
 e0 is the distance over which the training reward decays with the lateral error (the "mult" reward of rl-racing):
