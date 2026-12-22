@@ -113,6 +113,21 @@ The simulator does not reach N1 and N2 any more:
 | A3 | **not met**: 0 of 3, contact of 0.05 to 0.09 m |
 | A1, A4 to A9 | not repeated |
 
+## Repeated with `steering_use` and two confirmations
+
+`obstacle_confirm` 2 instead of 4. Scale 0.7, ground truth positions except A7.
+
+| | `steering_use` 0.95 | `steering_use` 1.2 (default) |
+|---|---|---|
+| A2, 4.2 m/s | 3 of 3, 0.03 to 0.05 m | met: 3 of 3, 0.05 to 0.11 m |
+| A3, 3.2 m/s | **not met**: 2 of 3, once 0.05 m of contact | met: 3 of 3, 0.02 to 0.05 m |
+| `map_1127_1959`, obstacles at s 2.5, 11, 14, 24 | all avoided, 0.05 to 0.19 m | all avoided, 0.07 to 0.19 m |
+| Body over the wall mask in these runs | 0.025 m | 0.025 m (N1 **not met**) |
+| A7, real detector, two runs of 60 s | not run | **not met**: one short `STOP` in 120 s, no hard braking |
+| `STOP` on `map_1127_1959`, known 2.0 m ahead (computed) | 24 of 52 | about 18 of 52 |
+
+`racestack.launch.py` with the car's `unicorn_control` and a kinematic car (no tyres, not Gazebo) on `map_1215_1631`: obstacles on the raceline at s 10 and 25 (scale 0.5) and 30 (scale 0.3) avoided with 0.12 to 0.28 m, then back on the raceline. The obstacle adapter was not part of it. Not run on the real car.
+
 ## Still open
 
 - The simulated tyres held up to 8 m/s^2 in the swerves. The car's tyres level off near 4.5 m/s^2, so distances for `SWERVE` are not valid for the car until they are measured.
