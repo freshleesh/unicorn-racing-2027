@@ -1,12 +1,10 @@
 count: 5
 raceline_sha256: c4dc70ee6f2964e0c074d59fba2fa585d098ec91c46ff54af65934aadd217a32
 settings:
-  clearance: 0.29
-  kappa_max: 0.9
-  weight: 100.0
-  slope: 1.0
+  body_gap: 0.05
+  smoothing: 0.7
 limits:
   a_y: 5.0
   a_acc: 5.0
   a_dec: 5.0
-  kappa_max: 0.9
+  kappa_max: 0.7807200509140808
