@@ -24,7 +24,7 @@ class AvoidanceConfig:
     roomy_margin: float = 0.16  # [m] preferred to a narrower pass; tracking errors reach 0.14 m
     keep_margin: float = 0.04   # [m] a plan is replaced below this; smaller, so that noise does not replace it
     committed: float = 1.0      # [m] nearer than this only a contact counts: the plan is being carried out
-    wall_margin: float = 0.05   # [m] car outline to wall
+    wall_margin: float = 0.03   # [m] car outline to wall; the outer lanes keep 0.03 to 0.05 at walls that stick out
     swerve_wall_margin: float = 0.02    # [m]
     horizon: float = 5.0        # [m] obstacles farther ahead are ignored; obstacle_node sees false ones beyond that
     clear_beyond: float = 3.0   # [m] a lane must be free this far behind the first obstacle
@@ -99,21 +99,15 @@ class _Lines:
             out = np.minimum(out, gap)
         return out
 
-    def wall_gap(self):
-        """[m] smallest distance of the front and rear corners to the walls, per line."""
-        c, lanes = self.window.config, self.window.lanes
-        t = lanes.base.tangent[self.index]
-        sin = self.sin * t[:, 0] - self.cos * t[:, 1]
-        cos = np.sqrt(np.maximum(1.0 - sin ** 2, 0.0))
-        out = np.full(len(self.d), np.inf)
-        for along in (c.front, -c.rear):
-            # the wall is read where the corner is, not where the axle is
-            at = lambda wall: np.interp(self.a + along, self.a, wall[self.index])  # noqa: E731
-            centre = self.d + along * sin
-            gap = np.minimum(at(lanes.wall_left) - centre, at(lanes.wall_right) + centre) - c.half_width * cos
-            # where the car stands now cannot be changed any more
-            out = np.minimum(out, gap[:, self.a > 0.3].min(axis=1))
-        return out
+    def wall_gap(self, until):
+        """[m] smallest distance of the car outline to the walls before the station `until`, per line."""
+        c = self.window.config
+        # where the car stands now cannot be changed any more
+        use = (self.a > 0.3) & (self.a < until)
+        x, y, cos, sin = (v[:, use] for v in (self.x, self.y, self.cos, self.sin))
+        points = [np.stack([x + a * cos - b * sin, y + a * sin + b * cos], axis=-1)
+                  for a in (c.front, c.front / 2.0, -c.rear) for b in (-c.half_width, c.half_width)]
+        return self.window.lanes.field(np.array(points)).min(axis=(0, 2), initial=np.inf)
 
     def entry_speed(self, starts, lengths, a_y, a_dec, usual):
         """(highest speed at the car, lowest speed in the turn, share of the old line's speed kept in it),
@@ -176,6 +170,7 @@ class Planner:
         room = float(first_below(clearance, blocked.a, 0.0)[0])
         room = first if math.isinf(room) else room
         targets, lead = np.asarray(targets), speed * self.transition.lead_time
+        old_kappa = np.abs(curvature(self.lanes.base.points(old.d)))
         make = lambda *a, **k: blend_line(self.lanes, old, *a, s, car_d, self.transition, scale, **k)  # noqa: E731
 
         def choose(starts, lengths, shape, a_y, allowed, wall, enough, margin=c.margin):
@@ -190,8 +185,8 @@ class Planner:
             entry, lowest, kept = lines.entry_speed(
                 b, n, a_y, self.transition.grip_share * limits['a_dec'], np.minimum(scale * old.v, speed))
             in_turn = (lines.a >= b[:, None] - 0.3) & (lines.a <= (b + n)[:, None] + 0.3)
-            kappa = np.where(in_turn, lines.kappa, 0.0).max(axis=1)
-            drivable = np.flatnonzero((kappa <= allowed) & (entry >= speed) & (kept >= enough))
+            may = np.maximum(allowed, np.maximum(self.lanes.kappa[np.ix_(t, lines.index)], old_kappa[lines.index]))
+            drivable = np.flatnonzero((~in_turn | (lines.kappa <= may)).all(axis=1) & (entry >= speed) & (kept >= enough))
             if not len(drivable):
                 return []
             # the outlines are the expensive part
@@ -201,7 +196,7 @@ class Planner:
             behind = first + c.front + c.clear_beyond
             free = first_below(clearance, lines.a, margin)
             tight = first_below(clearance, lines.a, c.roomy_margin) < behind
-            ok = (free > behind) & (lines.wall_gap() >= wall)
+            ok = (free > behind) & (lines.wall_gap(behind) >= wall)
             k = int(np.argmin(np.abs(lines.a - first)))
             side = np.abs(lines.d[:, k] - blocked.d[0, k])
             gap = np.minimum(np.where(lines.a < behind, clearance, np.inf).min(axis=1), c.roomy_margin)
@@ -212,7 +207,7 @@ class Planner:
             return [(int(t[i]), float(b[i]), float(n[i]), bool(tight[i]), float(gap[i])) for i in order if ok[i]]
 
         a_y = self.transition.grip_share * limits['a_y']
-        allowed = max(self.transition.kappa_max, limits['kappa_max'])
+        allowed = self.transition.kappa_max
         longest = np.arange(self.transition.length, c.gentle_max_length + 1e-6, 0.5)
         starts = lead + np.arange(0.0, min(self.transition.max_braking, max(first, 0.0)) + 1e-6, 0.4)
         # From the car on, or later where a bend would make an early turn slow. The length matters more than

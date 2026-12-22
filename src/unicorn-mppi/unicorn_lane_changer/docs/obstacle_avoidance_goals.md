@@ -92,6 +92,27 @@ Obstacles on the raceline, one every 0.5 m, that end in `STOP` (computed at 0.7 
 | 2.0 m | `map_1127_1959` | 35 of 52 | 36 of 52 |
 | 2.0 m | `map_1123_1442` | 7 of 59 | 13 of 59 |
 
+## Repeated with lanes that share out the track between its walls
+
+No steering limit in the lanes, outer lanes at the wall where the track is narrow, plans checked against the true wall distance (`wall_margin` 0.03).
+
+Obstacles that end in `STOP`, computed as above:
+
+| Known this far ahead | `map_1127_1959` | `map_1123_1442` |
+|---|---|---|
+| 3.8 m | 14 of 52 | 0 of 59 |
+| 2.0 m | 24 of 52 | 7 of 59 |
+
+The simulator does not reach N1 and N2 any more:
+
+| | Result |
+|---|---|
+| Outer lanes of `map_1127_1959`, one lap each | lane 1 touches the wall mask by 0.02 m, lane 5 clears it by 0.01 m |
+| `map_1127_1959`, obstacles at s 2.5, 8.5, 11, 14, 21.5, 24 | all avoided, 0.03 to 0.23 m; body up to 0.03 m into the wall mask |
+| A2 | **not met**: 1 of 2 (0.12 m); once 0.11 m of contact |
+| A3 | **not met**: 0 of 3, contact of 0.05 to 0.09 m |
+| A1, A4 to A9 | not repeated |
+
 ## Still open
 
 - The simulated tyres held up to 8 m/s^2 in the swerves. The car's tyres level off near 4.5 m/s^2, so distances for `SWERVE` are not valid for the car until they are measured.

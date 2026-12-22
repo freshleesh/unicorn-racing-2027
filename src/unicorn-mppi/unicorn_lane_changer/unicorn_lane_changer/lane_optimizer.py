@@ -1,8 +1,8 @@
-"""Lanes parallel to the track centerline, changed by a QP only where the car could not drive them."""
+"""The room beside the raceline, and lanes as offsets from it."""
 import numpy as np
-import quadprog
 
-from unicorn_lane_changer.geometry import curvature, curvature_jacobian, steps
+from unicorn_lane_changer.geometry import curvature, heading
+from unicorn_lane_changer.lane_shapes import FRONT, HALF_WIDTH, REAR, Track, lane_lines
 
 
 class DistanceField:
@@ -20,6 +20,14 @@ class DistanceField:
         row = (p[..., 1] - self.origin[1]) / self.resolution + 0.5
         # half a cell: the transform measures to the centre of the blocked cell
         return map_coordinates(self.edt, [row, col], order=1, mode='nearest') - 0.5 * self.resolution
+
+
+def body_gap(field, xy):
+    """[m] car outline to the nearest wall at every point of a closed line."""
+    yaw = heading(xy)
+    along, across = np.column_stack([np.cos(yaw), np.sin(yaw)]), np.column_stack([-np.sin(yaw), np.cos(yaw)])
+    return np.min([field(xy + a * along + b * across) for a in np.linspace(-REAR, FRONT, 9)
+                   for b in (-HALF_WIDTH, HALF_WIDTH)], axis=0)
 
 
 def limit_slope(values, base, slope):
@@ -62,44 +70,9 @@ def wall_offsets(base, field, step=0.01, limit=3.0):
     return out[0], out[1]
 
 
-def solve_lane(base, target, lower, upper, kappa_max, weight, iterations=30, trust=0.15, tolerance=1e-3):
-    """min sum(kappa^2 + weight (d - target)^2) ds, lower <= d <= upper, |kappa| <= kappa_max.
-
-    The curvature is linearized again around every solution. Returns d and the curvature limit
-    used: it is raised in 5 % steps where the corridor admits no line within kappa_max.
-    """
-    n = base.n
-    d = np.clip(np.zeros(n), lower, upper)
-    limit = kappa_max
-    eye = np.eye(n)
-    for _ in range(iterations):
-        xy = base.points(d)
-        kappa, jac = curvature(xy), curvature_jacobian(xy, base.normal)
-        ds = steps(xy)[:, None]
-        hessian = 2.0 * (jac.T @ (jac * ds) + weight * np.diag(ds[:, 0])) + 1e-9 * eye
-        rest = kappa - jac @ d
-        gradient = -2.0 * (jac.T @ (rest * ds[:, 0])) + 2.0 * weight * ds[:, 0] * target
-        low, high = np.maximum(lower, d - trust), np.minimum(upper, d + trust)
-        constraints = np.vstack([eye, -eye, jac, -jac]).T
-        while True:
-            b = np.concatenate([low, -high, -limit - rest, -limit + rest])
-            try:
-                new = quadprog.solve_qp(hessian, gradient, constraints, b)[0]
-                break
-            except ValueError:
-                limit *= 1.05
-                if limit > 5.0 * kappa_max:
-                    raise RuntimeError('no line fits the corridor')
-        change = np.abs(new - d).max()
-        d = np.clip(new, lower, upper)
-        if change < tolerance:
-            break
-    return d, limit
-
-
-def center_offsets(base, center, left, right):
-    """Where the normals of the base line cross the centerline (closed polyline), between the walls."""
-    start, along = center, np.roll(center, -1, axis=0) - center
+def line_offsets(base, line, left, right):
+    """Where the normals of the base line cross another closed line, between the walls."""
+    start, along = line, np.roll(line, -1, axis=0) - line
     out = np.full(base.n, np.nan)
     for i in range(base.n):
         rel, normal = start - base.xy[i], base.normal[i]
@@ -112,30 +85,20 @@ def center_offsets(base, center, left, right):
             out[i] = offset[hit][np.argmin(np.abs(offset[hit]))]
     known = np.isfinite(out)
     if not known.any():
-        raise RuntimeError('the centerline does not run along the raceline')
+        raise RuntimeError('the line does not run along the raceline')
     return np.interp(base.s, base.s[known], out[known], period=base.length)
 
 
-def lane_targets(center, left, right, count):
-    """The centerline in the middle, the others dividing the way from it to each wall evenly."""
-    middle = (count - 1) / 2.0
-    shares = (middle - np.arange(count)) / (middle + 1.0)
-    return np.array([center + f * (left - center if f > 0.0 else right + center) for f in shares])
-
-
-def make_lanes(base, field, center, count=5, clearance=0.29, slope=1.0, kappa_max=0.9, weight=100.0):
-    """Offsets of `count` lanes, lane 1 leftmost, the corridor (lower, upper) of the car centre, the curvature
-    limits used and the undisturbed targets. `center` holds the points of the centerline."""
-    left, right = reach(base, field, clearance)
-    upper, lower = limit_slope(left, base, slope), -limit_slope(right, base, slope)
+def make_lanes(base, free, resolution, origin, count=5, body_gap=0.05, smoothing=0.7, slope=1.0):
+    """Offsets of `count` lanes, lane 1 leftmost, and the corridor (lower, upper) of the car centre."""
+    field = DistanceField(free, resolution, origin)
     walls = wall_offsets(base, field)
-    targets = lane_targets(center_offsets(base, center, *walls), *walls, count)
-    kappa_max = max(kappa_max, float(np.abs(curvature(base.xy)).max()))
-    lanes, limits = [], []
-    for target in targets:
-        # the previous lane bounds this one, so lanes may touch but never cross
-        ceiling = lanes[-1] if lanes else upper
-        d, used = solve_lane(base, target, lower, ceiling, kappa_max, weight)
-        lanes.append(d)
-        limits.append(used)
-    return np.array(lanes), lower, upper, limits, targets
+    lanes = []
+    for line in lane_lines(Track(free, resolution, origin, base.xy), count, body_gap, smoothing):
+        d = line_offsets(base, line, *walls)
+        # lanes may touch but never cross
+        lanes.append(np.minimum(d, lanes[-1]) if lanes else d)
+    left, right = reach(base, field, HALF_WIDTH + body_gap)
+    upper = np.maximum(limit_slope(left, base, slope), lanes[0])
+    lower = np.minimum(-limit_slope(right, base, slope), lanes[-1])
+    return np.array(lanes), lower, upper

@@ -1,4 +1,4 @@
-"""Lane files of a map: maps/<map>/raceline/lanes/{lane_1..N.csv, corridor.csv, lanes.yaml}."""
+"""Lane files of a map: maps/<map>/raceline/lanes/{lane_1..N.csv, corridor.csv, drivable.npz, lanes.yaml}."""
 import csv
 import hashlib
 import os
@@ -6,7 +6,8 @@ import os
 import numpy as np
 import yaml
 
-from unicorn_lane_changer.geometry import BaseLine, read_line
+from unicorn_lane_changer.geometry import BaseLine, curvature, read_line
+from unicorn_lane_changer.lane_optimizer import DistanceField
 
 CORRIDOR = ['s_m', 'lower', 'upper', 'wall_left', 'wall_right']
 
@@ -27,14 +28,20 @@ def write_corridor(path, base, columns):
 class LaneSet:
     """Everything the lane changer needs at run time. Line 0 is the global raceline, 1..N the lanes."""
 
-    def __init__(self, base, offsets, speeds, corridor, limits):
+    def __init__(self, base, offsets, speeds, corridor, limits, field):
+        """`field(points)` is the distance to the nearest wall."""
         self.base = base
         self.d = np.asarray(offsets, float)
         self.v = np.asarray(speeds, float)
         self.lower, self.upper = corridor['lower'], corridor['upper']
         self.wall_left, self.wall_right = corridor['wall_left'], corridor['wall_right']
-        self.limits = limits
+        self.limits, self.field = limits, field
         self.count = len(self.d) - 1
+        # The lanes have bends sharper than the limit for changes. Highest curvature of each line within 0.3 m,
+        # because a blend of two lines has its bend between theirs.
+        kappa = np.array([np.abs(curvature(base.points(d))) for d in self.d])
+        near = int(np.ceil(0.3 / (base.length / base.n)))
+        self.kappa = np.max([np.roll(kappa, k, axis=1) for k in range(-near, near + 1)], axis=0)
 
     @classmethod
     def load(cls, raceline_dir):
@@ -42,6 +49,8 @@ class LaneSet:
         meta_file = os.path.join(folder, 'lanes.yaml')
         if not os.path.exists(meta_file):
             raise FileNotFoundError(f'{meta_file} is missing: run make_lanes for this map')
+        if not os.path.exists(os.path.join(folder, 'drivable.npz')):
+            raise RuntimeError(f'{folder} is from an older version: run make_lanes again')
         with open(meta_file) as handle:
             meta = yaml.safe_load(handle)
         raceline = os.path.join(raceline_dir, 'raceline.csv')
@@ -53,10 +62,12 @@ class LaneSet:
         with open(os.path.join(folder, 'corridor.csv')) as handle:
             rows = list(csv.DictReader(handle))
         corridor = {k: np.array([float(r[k]) for r in rows]) for k in CORRIDOR}
+        walls = np.load(os.path.join(folder, 'drivable.npz'))
         if len(rows) != base.n or any(len(t['d_m']) != base.n for t in lanes):
             raise RuntimeError(f'{folder}: lane files do not match the raceline')
         return cls(base, [np.zeros(base.n)] + [t['d_m'] for t in lanes],
-                   [line['vx_mps']] + [t['vx_mps'] for t in lanes], corridor, meta['limits'])
+                   [line['vx_mps']] + [t['vx_mps'] for t in lanes], corridor, meta['limits'],
+                   DistanceField(walls['free'], float(walls['resolution']), walls['origin']))
 
     def nearest(self, s, d, previous=0, hysteresis=0.03):
         """Lane (1..N) closest to offset d at s; `previous` is kept until another is clearly closer."""

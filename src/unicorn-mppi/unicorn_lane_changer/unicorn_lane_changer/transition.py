@@ -80,6 +80,8 @@ class _Blend:
     def __init__(self, lanes, old, target_line, s, car_d, config, scale, shape=smoothstep, grip_share=None, hold=None):
         self.lanes, self.old, self.config, self.scale, self.start_s = lanes, old, config, scale, float(s)
         self.target = Reference(lanes.d[target_line], lanes.v[target_line])
+        # where one of the two lines itself bends more than a change may, the change may as well
+        self.own_kappa = np.maximum(lanes.kappa[target_line], np.abs(curvature(lanes.base.points(old.d))))
         self.shape, self.grip_share, self.hold = shape, grip_share or config.grip_share, hold
         self.offset = car_d - lanes.base.at(old.d, s)
         self.ahead = lanes.base.ahead(s)
@@ -94,7 +96,8 @@ class _Blend:
         return kept
 
     def make(self, braking, length):
-        """(function that makes the line, highest speed at the car from which it can be driven, highest curvature, share of speed kept)
+        """(function that makes the line, highest speed at the car from which it can be driven, 
+        function of a curvature limit that gives the excess over it, share of speed kept)
 
         Speeds are those of the car; the line gets them divided by the speed scale of the controller. All
         braking for the turn is done before it: braking and turning together make the rear slide."""
@@ -123,10 +126,13 @@ class _Blend:
             wanted[part] = self.hold
         kept = float(np.min(np.minimum(possible, wanted)[part] / wanted[part]))
 
+        def over(allowed):
+            return float(np.max(kappa[part] - np.maximum(allowed, self.own_kappa[part])))
+
         def line():
             v = limit_speed(np.minimum(possible, wanted), kappa, ds, a_y, limits['a_acc'], a_dec) / scale
             return Reference(d, v, float(braking + length), float(braking), self.start_s)
-        return (line, float(entry), float(kappa[part].max()), kept)
+        return (line, float(entry), over, kept)
 
 
 def blend_line(lanes, old, target_line, braking, length, s, car_d, config, scale=1.0, shape=smoothstep,
@@ -146,12 +152,11 @@ def _braking(speed, config):
 def plan_change(lanes, old, target_line, s, car_d, speed, config, scale=1.0):
     """To a lane: `config.length`, after as much braking on the old line as the speed of the car needs."""
     blend = _Blend(lanes, old, target_line, s, car_d, config, scale)
-    allowed = max(config.kappa_max, lanes.limits['kappa_max'])
     best = None
     for length in _lengths(config.length, config.max_length, config.length_step):
         for braking in _braking(speed, config):
-            line, entry, kappa, _ = blend.make(braking, length)
-            over, too_fast = max(kappa - allowed, 0.0), max(speed - entry, 0.0)
+            line, entry, excess, _ = blend.make(braking, length)
+            over, too_fast = max(excess(config.kappa_max), 0.0), max(speed - entry, 0.0)
             if best is None or (over, too_fast) < best[0]:
                 best = ((over, too_fast), line)
             if over > 0.0 or too_fast == 0.0:
@@ -169,11 +174,11 @@ def plan_recovery(lanes, old, target_line, s, car_d, speed, config, scale=1.0):
     best = None
     for length in _lengths(config.recovery_min_length, config.recovery_max_length, config.length_step):
         for braking in _braking(speed, config):
-            line, entry, kappa, kept = blend.make(braking, length)
+            line, entry, excess, kept = blend.make(braking, length)
             too_fast = max(speed - entry, 0.0)
             if too_fast == 0.0:
                 break
-        over = max(kappa / allowed - 1.0, 0.0)
+        over = max(excess(allowed) / allowed, 0.0)
         score = kept - 10.0 * over - too_fast - config.recovery_length_cost * (braking + length)
         fits = over == 0.0 and too_fast == 0.0 and kept >= 1.0 - config.recovery_speed_loss
         if best is None or score > best[0] or fits:

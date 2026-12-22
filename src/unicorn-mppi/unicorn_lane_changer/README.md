@@ -1,6 +1,6 @@
 # unicorn_lane_changer
 
-Lanes parallel to the track centerline, made offline, and the state machine that moves the car between them while driving.
+Lanes that share out the track between its walls, made offline, and the state machine that moves the car between them while driving.
 It goes around static obstacles by itself, or stops for them. Lines can also be requested on a topic, for which there is a keyboard node.
 
 ## Run
@@ -49,16 +49,17 @@ A request for the present target, for an unknown line, or without fresh odometry
 
 Only the global raceline is optimized. The lanes share out the track:
 
-1. The centerline is the one `tools/raceline/make_raceline.py` stored in `global_waypoints.json`. It is lane 3 of 5.
-2. The way from it to each wall is divided into three equal parts; the two dividing lines are lanes 2 and 1 on the left, 4 and 5 on the right. With `--count N` the way is divided into (N + 1) / 2 parts.
-3. A lane leaves that line only where the car could not drive it: `|kappa| <= kappa_max` (0.9 1/m; the centerline itself reaches 2.7, the steering gives 1.2), the rear axle centre at least `clearance` (0.29 m) from the drivable area's edge (grid and `track_mask.png`), and no crossing of the previous lane. This is an iterative QP, `min sum(weight (d - parallel line)^2 + kappa^2) ds`, with `weight` 100 so high that the curvature term only smooths bends shorter than 0.3 m. `make_lanes` prints on how much of its length a lane is more than 5 cm off the parallel line.
-4. The speed is that of `tools/raceline/speed_profile.py` with the settings in the map's `speed_profile.yaml`.
+1. At every point of the drivable area (grid and `track_mask.png`) the distances to the left and to the right wall are known. Lane 3 of 5 is where they are equal. Where the track is wider than 2.2 m the way from it to each wall is divided into three equal parts; the two dividing lines are lanes 2 and 1 on the left, 4 and 5 on the right. With `--count N` the way is divided into (N + 1) / 2 parts. Below 1.5 m the outer lanes keep only `--body-gap` to the walls, because every centimetre is needed to pass an obstacle there; between the two widths it changes smoothly.
+2. These lines are smoothed over `--smoothing` (0.7 m). Values above 0.9 made kinks on `map_1127_1959`.
+3. Smoothing cuts corners, so a lane is pushed back where it lost more than 15 % of its distance to a wall, or where the outline of the car is closer to a wall than `--body-gap` (0.05 m). `make_lanes` prints what is left (`car to wall`).
+4. The steering limit is not considered. `make_lanes` prints on how many metres a lane bends more than 1.2 1/m, which is 0.38 rad of steering; there the car runs wide.
+5. The speed is that of `tools/raceline/speed_profile.py` with the settings in the map's `speed_profile.yaml`.
 
 All lines are stored as offsets `d` along the normals of the raceline, so changing between them is a blend of two offsets.
 
-Files in `maps/<map>/raceline/lanes/`: `lane_<n>.csv` (columns of `raceline.csv` plus `d_m`), `corridor.csv`, `lanes.yaml`, `lanes.png`. The node refuses lanes made for another version of `raceline.csv`.
+Files in `maps/<map>/raceline/lanes/`: `lane_<n>.csv` (columns of `raceline.csv` plus `d_m`), `corridor.csv`, `drivable.npz` (the drivable cells, for the wall check of the avoidance), `lanes.yaml`, `lanes.png`. The node refuses lanes made for another version of `raceline.csv`; it does not notice a changed `track_mask.png`.
 
-The spacing follows the track width. Where the track is narrower than about 1.7 m, `clearance` moves lanes 1 and 5 inwards. Lanes follow the corners of the track, so they are slower than the raceline.
+The spacing follows the track width. Lanes follow the corners of the track, so they are slower than the raceline.
 
 ## Transitions
 
@@ -66,7 +67,7 @@ The spacing follows the track width. Where the track is narrower than about 1.7 
 
 Changing to a lane has to be short, going back to the raceline does not:
 
-- `TRANSITION`: fixed `transition.length` (2.5 m). It is made longer, up to `max_length`, only where the curvature would exceed `kappa_max` (1.0 1/m; the steering limit gives 1.2). 
+- `TRANSITION`: fixed `transition.length` (2.5 m). It is made longer, up to `max_length`, only where the curvature would exceed `kappa_max` (1.0 1/m; the steering limit gives 1.2) and that of the two lines there. 
 - `RECOVERY`: the shortest length between `recovery_min_length` (4 m) and `recovery_max_length` (8 m) that keeps the curvature limit of the lanes and loses at most `recovery_speed_loss` of the speed; if none does, the best trade.
 
 Both start `lead_time` x speed ahead of the car, because the steering answers late, and both finish braking before the turn: a car that is too fast stays on its old line for up to `max_braking` first, and the speed never falls inside the turn. Braking and turning together made the rear slide. They use `grip_share` (0.8) of the raceline's a_y and a_dec.
