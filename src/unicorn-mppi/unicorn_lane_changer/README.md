@@ -1,7 +1,7 @@
 # unicorn_lane_changer
 
 Parallel lanes around the global raceline, made offline, and the state machine that moves the car between them while driving.
-There is no obstacle logic yet: a request topic stands in for it, and a keyboard node publishes on that topic.
+It goes around static obstacles by itself, or stops for them. Lines can also be requested on a topic, for which there is a keyboard node.
 
 ## Run
 
@@ -24,6 +24,7 @@ MPPI instead of ff, never both on `/drive`: `lane_changer.launch.py map:=...` an
 | `GB_TRACK` | raceline | a lane is requested |
 | `TRANSITION` | blend from the present reference to the lane | the blend is over and the car is within `arrive_error` (0.15 m) of the lane: `LANE_n` |
 | `LANE_n` | lane n | another line is requested; otherwise it is held for any number of laps |
+| `STOP` | the present line with speed 0 in front of the obstacle | a line is free again |
 | `RECOVERY` | blend back to the raceline | same condition: `GB_TRACK` |
 
 A request is accepted in every state, also during a blend: the new one starts from the present reference.
@@ -34,13 +35,15 @@ A request for the present target, for an unknown line, or without fresh odometry
 
 | Topic | Type | Direction |
 |---|---|---|
-| `/lane_changer/request` | `std_msgs/Int8` | in: 0 raceline, 1..N lane. The obstacle decision node will publish here instead of the keyboard. |
+| `/lane_changer/request` | `std_msgs/Int8` | in: 0 raceline, 1..N lane |
+| `/obstacles/poses` (`obstacle_topic`) | `geometry_msgs/PoseArray` | in: obstacle centres, frame `map` |
+| `/lane_changer/maneuver` | `std_msgs/String` | out, latched: `GENTLE`, `BRAKE`, `SWERVE`, `STOP`, or empty |
 | `/state_estimator/odom` (`odom_topic`) | `nav_msgs/Odometry` | in |
 | `/lane_changer/state` | `unicorn_mppi_msgs/LaneState` | out, 50 Hz |
 | `/lane_changer/reference` | `unicorn_mppi_msgs/ReferenceLine` | out, latched, only when the line changes |
 | `/lane_changer/lanes`, `/lane_changer/active` | markers | out, latched |
 
-`state_machine.py` has no ROS dependency; `request(line)` and `update(s, d)` are its whole interface.
+`state_machine.py` has no ROS dependency; `request`, `update`, `set_obstacles` and `avoid` are its whole interface.
 
 ## How the lanes are made
 
@@ -67,18 +70,28 @@ The controller multiplies the speeds of a line with its speed scale. The node ta
 
 All of them can be set while driving, for the next request: `ros2 param set /lane_changer transition.length 2.0`.
 
-### Smallest gap to an obstacle
+## Static obstacles
 
-Gap in m from the front bumper to the near edge of a 0.30 m wide obstacle in the middle of the present line, on a straight, with 0.10 m left between car and obstacle, a_y 4.0 and braking 4.5 m/s^2. Computed from the planned line, without reaction time: add speed x delay of detection and decision.
+On with `avoid:=true`, the default of `lane_ff.launch.py`; off in `lane_changer.launch.py`, because MPPI avoids obstacles itself. Goals, test scenarios and results: [docs/obstacle_avoidance_goals.md](docs/obstacle_avoidance_goals.md).
 
-| `transition.length` | 1 m/s | 2 m/s | 3 m/s | 4 m/s | 5 m/s | 6 m/s |
-|---|---|---|---|---|---|---|
-| 1.5 m | 0.9 | 1.0 | 1.6 | 2.5 | 3.8 | 5.5 |
-| 2.0 m | 1.3 | 1.4 | 1.5 | 2.6 | 4.0 | 5.4 |
-| 2.5 m | 1.7 | 1.8 | 1.9 | 2.6 | 3.9 | 5.3 |
-| 3.0 m | 2.1 | 2.2 | 2.4 | 2.5 | 3.9 | 5.2 |
-| 4.0 m | 3.0 | 3.1 | 3.2 | 3.3 | 3.4 | 4.6 |
-| full stop | 0.1 | 0.4 | 1.0 | 1.8 | 2.8 | 4.0 |
+When an obstacle blocks the present reference, the first stage that is possible is used:
 
-It assumes a lane at least 0.38 m beside the obstacle's centre. Where the lanes are closer together, no gap is enough.
-The distance to an obstacle is not an input of the planner.
+| Stage | What it does |
+|---|---|
+| `GENTLE` | the longest lane change (2.5 to 6 m) that clears the obstacle without extra braking, at 0.6 of a_y |
+| `BRAKE` | brakes on the present line, then turns within 1.5 to 2.5 m |
+| `SWERVE` | keeps its speed and turns at the limit of steering or tyres, then back the other way onto the lane; only when stopping is impossible or needs more room |
+| `STOP` | stands still 0.35 m in front of the obstacle (planned) and goes on when a line is free |
+
+Every plan is checked with the car's outline against the obstacles and walls (`avoidance.py`). Once the obstacle is passed the car returns to the raceline, or to the lane that was requested last. A request for a blocked line is refused.
+
+Smallest gap in m from the front bumper to a 0.30 m wide obstacle, on a straight, lanes 0.4 m apart, a_y 5.0 and braking 4.0 m/s^2, without the time for detection:
+
+| | 1 m/s | 2 m/s | 3 m/s | 4 m/s | 5 m/s |
+|---|---|---|---|---|---|
+| `GENTLE` | 0.9 | 1.1 | 1.6 | 2.4 | 3.0 |
+| `BRAKE` | - | - | 1.4 | - | - |
+| `SWERVE` | - | 0.7 | 1.2 | 1.7 | 2.3 |
+
+`obstacle_node` gives centres only: every obstacle is a circle of `obstacle_radius` (0.15 m). It reports the visible surface, so `obstacle_surface_offset` (0.12 m) is added away from the car. An obstacle counts after `obstacle_confirm` (4) messages.
+It needs `maps/<map>/locest/curves.npz`. On a map without it use the simulator's ground truth: `obstacle_topic:=/sim/gt_obstacles/poses`. In the simulator, place obstacles with RViz *Publish Point* and start the bringup with `detect:=true`.

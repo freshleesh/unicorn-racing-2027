@@ -1,0 +1,74 @@
+# Static obstacle avoidance: goals
+
+Written before the implementation; the results were added afterwards and the goals were not changed. Simulator only.
+
+## Scope
+
+In: static obstacles from the team `obstacle_node` (`/obstacles/poses`, centres only) or the simulator's ground truth, the team `ff_controller` as the driver, simulator only.
+Out: moving obstacles, following and overtaking, changes to team code, the real car.
+
+## Behaviour
+
+When the present reference is blocked, the first stage that is possible is used:
+
+| Stage | Name | What it does |
+|---|---|---|
+| 1 | `GENTLE` | the longest lane change that clears the obstacle, without extra braking |
+| 2 | `BRAKE` | brake on the present line first, then a short lane change |
+| 3 | `SWERVE` | no braking, steering at the tyre limit for the speed, then back the other way onto the lane |
+| 4 | `STOP` | stand still in front of the obstacle |
+
+- B1. Every planned path is checked with the car's outline against all known obstacles, and against the walls.
+- B2. A lane is only chosen when it is free beyond the obstacle as well. Among free lanes the smallest sideways movement wins.
+- B3. `SWERVE` only when 1 and 2 fail and stopping is not possible in the room left, or stopping needs more room than swerving.
+- B4. After `STOP` the car goes on by itself when a lane or the present line becomes free.
+- B5. The car goes back to the raceline by itself once its rear has passed the obstacle and the way back is free.
+- B6. The keyboard still works. A line that was chosen by hand is held, but an obstacle on it is avoided. A request for a blocked line is refused.
+- B7. The reference keeps going through the controller; nothing but the controller publishes `/drive`.
+- B8. `avoid:=false` gives the behaviour from before.
+
+## Numbers
+
+| | Goal | Why this value | Result |
+|---|---|---|---|
+| N1 | No contact with an obstacle or a wall in any acceptance run | | met |
+| N2 | At least 0.05 m between car outline and obstacle in stages 1 and 2, more than 0 in 3 | plan leaves 0.10 m, tracking error p95 is 0.08 m | met: 0.07 m in stages 1 and 2, 0.03 m in 3 |
+| N3 | Smallest gap on a straight that stage 3 clears (plan): 0.9 m at 1 m/s, 1.1 at 2, 1.6 at 3, 2.3 at 4 | theory with constant steering: 0.55, 0.75, 1.3, 1.9 | met: 0.9, 0.7 to 0.8, 1.2 to 1.4, 1.7 to 1.9 |
+| N4 | `STOP`: at rest 0.2 to 0.6 m in front of the obstacle | | met: 0.25 m |
+| N5 | No reaction on an empty track in 60 s with the detector on | 16 % of its messages hold a false obstacle, all beyond 4.5 m and outside the lanes | **not met**: one reaction in 120 s |
+| N6 | Decision at most 0.10 s after the obstacle is confirmed, planning at most 0.05 s | 0.1 s is 0.3 m at 3 m/s | **partly**: decision 0.05 to 0.13 s after the obstacle appears, confirmation included; planning up to 0.05 s alone, up to 0.08 s with three simulators on the machine |
+| N7 | No braking above 2 m/s^2 together with cornering above 2 m/s^2 in stages 2 and 3, slip angle below 15 deg | that combination made the car spin | **partly**: both together for 0.03 to 0.23 s, at most 3.2 and 2.6 m/s^2; slip angle at most 10 deg |
+| N8 | Tracking error p95 at most 0.10 m in stages 1 and 2 | | **not met**: 0.08 to 0.12 m |
+
+## Acceptance runs (Gazebo, speed scale 0.7 unless noted)
+
+| | Scenario | Expected | Result |
+|---|---|---|---|
+| A1 | wide map, obstacle on the raceline, seen early | stage 1, then back on the raceline | met: `GENTLE`, 0.42 m, back on the raceline |
+| A2 | wide map, obstacle appears about 2.5 m ahead at 3 m/s or more | stage 2 or 3, no contact | met: 4 of 4 runs at 4.2 m/s, `SWERVE` three times and `BRAKE` once, 0.07 to 0.20 m. An earlier version hit it in 3 of 4 |
+| A3 | wide map, obstacle appears about 1.5 m ahead at 3 m/s or more | stage 3, no contact | met: 2 of 2 at 3.2 m/s, `SWERVE`, 0.03 and 0.07 m |
+| A4 | narrow part, no lane is free | stage 4, N4 | met: at rest 0.25 m in front |
+| A5 | A4, then the obstacle is removed | the car goes on | met |
+| A6 | two obstacles one after the other on different sides | both avoided | met: `GENTLE`, then `BRAKE`, 0.53 and 0.10 m |
+| A7 | empty track with the detector, 60 s | N5 | **not met**: one unneeded `GENTLE` change in 60 s, none in the run before it |
+| A8 | `map_1127_1959` with the real detector, obstacle at s 17.5 | avoided or stopped, no contact | met: `GENTLE`, 0.36 m |
+| A9 | keyboard: request for a blocked line; lane held by hand with an obstacle on it | refused; avoided | met: refused; avoided with 0.17 m, then back on the lane |
+
+## Known limits before starting
+
+- The detector gives no size: every obstacle is a circle of 0.15 m radius. It reports the visible surface, about 0.19 m nearer than the centre.
+- It ignores everything closer than 0.30 m to a wall and sees a 0.30 m cylinder first about 4.1 m ahead of the bumper.
+- `map_1123_1442` has no `curves.npz`, so the wide map runs use the ground truth topic.
+
+## Differences from the behaviour above
+
+- B2: a lane with at least 0.16 m of room is preferred to a nearer one with less, because tracking errors reach 0.14 m. `SWERVE` takes the widest pass, however far aside the lane is.
+- When neither stopping nor a swerve with 0.10 m is possible, a swerve with 0.04 m is used rather than a collision.
+- A `SWERVE` is not changed to `STOP` in its last metre.
+- Obstacles farther than 5 m are ignored with the detector (8 m with the ground truth), because it reports false ones out there.
+
+## Still open
+
+- The simulated tyres held up to 8 m/s^2 in the swerves. The car's tyres level off near 4.5 m/s^2, so distances for `SWERVE` are not valid for the car until they are measured.
+- After `STOP` the car stands too close to turn past the obstacle, and it does not reverse. It waits until the obstacle is gone.
+- Only A8 used the real detector on a real simulated obstacle; the other runs gave the positions directly.

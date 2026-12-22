@@ -1,7 +1,7 @@
 """The team ff_controller, unchanged, on the line of /lane_changer/reference instead of a fixed raceline.
 
 Parameters, topics and safety stops are those of unicorn_control/ff_controller.py. Until the first
-reference arrives, and in GB_TRACK, it drives the raceline file itself.
+reference arrives, and in GB_TRACK, it drives the raceline file itself. A reference with speed 0 on it stops the car.
 """
 import numpy as np
 import rclpy
@@ -37,6 +37,7 @@ class FFLaneNode(FFNode):
     def __init__(self):
         super().__init__()
         self.raceline = self.ctrl.line
+        self.v_min_cmd = self.ctrl.v_min_cmd
         self.create_subscription(ReferenceLine, '/lane_changer/reference', self.on_reference,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
 
@@ -47,6 +48,8 @@ class FFLaneNode(FFNode):
             self.get_logger().error(f"reference '{m.name}' rejected ({error}): keeping the last one")
             return
         self.ctrl.line = line
+        # the controller never commands less than this, so it would creep into the obstacle
+        self.ctrl.v_min_cmd = 0.0 if line.v.min() <= 0.0 else self.v_min_cmd
         self.ctrl.hint = None       # an index of the old line
         self.lap_s = None
         self.get_logger().info(f"reference '{m.name}': {line.length:.1f} m")

@@ -2,17 +2,19 @@
 import json
 import math
 import os
+import time
 
 import numpy as np
 import rclpy
-from geometry_msgs.msg import Point
+from geometry_msgs.msg import Point, PoseArray
 from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from std_msgs.msg import Int8, String
 from visualization_msgs.msg import Marker, MarkerArray
 
+from unicorn_lane_changer.avoidance import AvoidanceConfig, ObstacleMemory
 from unicorn_lane_changer.lane_set import LaneSet
 from unicorn_lane_changer.state_machine import LaneStateMachine
 from unicorn_lane_changer.transition import TransitionConfig
@@ -35,8 +37,14 @@ class LaneChanger(Node):
         self.scale = p('speed_scale', 1.0)      # of the controller; ff reports its own, which can change live
         defaults = TransitionConfig()
         config = TransitionConfig(**{k: p(f'transition.{k}', v) for k, v in vars(defaults).items()})
-        self.machine = LaneStateMachine(self.lanes, config, p('arrive_error', 0.15))
-        self.config = config
+        avoidance = AvoidanceConfig(**{k: p(f'avoidance.{k}', v) for k, v in vars(AvoidanceConfig()).items()})
+        self.machine = LaneStateMachine(self.lanes, config, p('arrive_error', 0.15), avoidance)
+        self.config = {'transition': config, 'avoidance': avoidance}
+        self.avoid = p('avoid', False)
+        self.memory = ObstacleMemory(p('obstacle_radius', 0.15), p('obstacle_confirm', 4), p('obstacle_forget', 0.3),
+                                     surface_offset=p('obstacle_surface_offset', 0.12))
+        self.replan_period = p('replan_period', 0.06)
+        self.planned = -math.inf
         self.add_on_set_parameters_callback(self.on_parameters)
         self.odom, self.index, self.sent = None, None, 0
 
@@ -45,6 +53,10 @@ class LaneChanger(Node):
         self.state_pub = self.create_publisher(LaneState, '/lane_changer/state', 10)
         self.lanes_pub = self.create_publisher(MarkerArray, '/lane_changer/lanes', latched)
         self.active_pub = self.create_publisher(Marker, '/lane_changer/active', latched)
+        self.maneuver_pub = self.create_publisher(String, '/lane_changer/maneuver', latched)
+        topic = p('obstacle_topic', '/obstacles/poses')
+        if self.avoid:
+            self.create_subscription(PoseArray, topic, self.on_obstacles, qos_profile_sensor_data)
         self.create_subscription(Odometry, p('odom_topic', '/state_estimator/odom'), self.on_odom, 10)
         self.create_subscription(Int8, '/lane_changer/request', self.on_request, 10)
         self.create_subscription(String, '/ff/state', self.on_ff_state, 10)
@@ -59,10 +71,11 @@ class LaneChanger(Node):
 
     def on_parameters(self, parameters):
         for q in parameters:
-            if q.name.startswith('transition.'):
+            group, _, key = q.name.partition('.')
+            if group in self.config and key:
                 if not q.value > 0.0:
                     return SetParametersResult(successful=False, reason=f'{q.name} must be positive')
-                setattr(self.config, q.name.removeprefix('transition.'), float(q.value))
+                setattr(self.config[group], key, float(q.value))
         return SetParametersResult(successful=True)
 
     def on_ff_state(self, m):
@@ -73,8 +86,32 @@ class LaneChanger(Node):
     def on_odom(self, m):
         self.odom = m
 
+    def car(self):
+        p, q = self.odom.pose.pose.position, self.odom.pose.pose.orientation
+        return p.x, p.y, math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+    def on_obstacles(self, m):
+        if self.odom is None or m.header.frame_id not in ('', 'map'):
+            return
+        points = [(q.position.x, q.position.y) for q in m.poses]
+        self.memory.update(points, self.get_clock().now().nanoseconds * 1e-9, self.car())
+
+    def avoid_obstacles(self):
+        now = self.get_clock().now().nanoseconds * 1e-9
+        obstacles = self.memory.obstacles(now, self.car())
+        self.machine.set_obstacles(obstacles)
+        if 0.0 <= now - self.planned < self.replan_period:
+            return
+        self.planned = now
+        start = time.perf_counter()
+        event = self.machine.avoid(abs(self.odom.twist.twist.linear.x), self.scale)
+        if event:
+            taken = 1e3 * (time.perf_counter() - start)
+            self.get_logger().info(f'{event} ({abs(self.odom.twist.twist.linear.x):.1f} m/s, planned in {taken:.0f} ms)')
+            self.maneuver_pub.publish(String(data=self.machine.maneuver))
+
     def position(self):
-        """(s, d) of the car, or None without fresh odometry."""
+        """(s, d) of the car now, or None without fresh odometry."""
         if self.odom is None:
             return None
         stamp = self.odom.header.stamp
@@ -84,6 +121,10 @@ class LaneChanger(Node):
         x, y = self.odom.pose.pose.position.x, self.odom.pose.pose.position.y
         if not math.isfinite(x + y):
             return None
+        # the pose is that of the scan; at 4 m/s the car is 0.15 m farther by now
+        moved = self.odom.twist.twist.linear.x * max(age, 0.0)
+        yaw = self.car()[2]
+        x, y = x + moved * math.cos(yaw), y + moved * math.sin(yaw)
         base = self.lanes.base
         if self.index is not None:
             s, d, index = base.project(x, y, self.index)
@@ -114,6 +155,8 @@ class LaneChanger(Node):
         position = self.position()
         if position is not None and self.machine.update(*position):
             self.get_logger().info(f'-> {self.machine.state} (error {self.machine.error:+.2f} m)')
+        if position is not None and self.avoid:
+            self.avoid_obstacles()
         if self.machine.revision != self.sent:
             self.publish_reference()
         m = LaneState()

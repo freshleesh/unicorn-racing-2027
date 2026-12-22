@@ -40,6 +40,24 @@ def smoothstep(u):
     return u ** 3 * (10.0 - 15.0 * u + 6.0 * u ** 2)
 
 
+def _s_curve(split):
+    """A step from constant curvature one way until `split`, then the other way, as weak as the rest of the
+    length allows. The curvature ramps up and down because the steering is not instant."""
+    u = np.linspace(0.0, 1.0, 201)
+    r = 0.2 * min(split, 1.0 - split)
+    bend = np.interp(u, [0.0, r, split - r, split + r, 1.0 - r, 1.0], [0.0, 1.0, 1.0, -1.0, -1.0, 0.0])
+    # both parts must turn the car by the same angle
+    bend[bend < 0.0] *= bend[bend > 0.0].sum() / -bend[bend < 0.0].sum()
+    step = lambda y: np.concatenate([[0.0], np.cumsum(y[1:] + y[:-1])])  # noqa: E731
+    f = step(step(bend))
+    f /= f[-1]
+    return lambda x: np.interp(x, u, f)
+
+
+# The second one gets out of the way sooner and turns back gently, for a bend that needs the grip already.
+S_CURVES = (_s_curve(0.5), _s_curve(0.3))
+
+
 def limit_speed(cap, kappa, ds, a_y, a_acc, a_dec):
     """Braking (backward) and acceleration (forward) passes of a closed line inside the friction ellipse."""
     v, n = cap.copy(), len(cap)
@@ -59,28 +77,29 @@ def limit_speed(cap, kappa, ds, a_y, a_acc, a_dec):
 class _Blend:
     """The line from `old` to `target` for a given braking distance and length."""
 
-    def __init__(self, lanes, old, target_line, s, car_d, config, scale):
+    def __init__(self, lanes, old, target_line, s, car_d, config, scale, shape=smoothstep, grip_share=None, hold=None):
         self.lanes, self.old, self.config, self.scale, self.start_s = lanes, old, config, scale, float(s)
         self.target = Reference(lanes.d[target_line], lanes.v[target_line])
+        self.shape, self.grip_share, self.hold = shape, grip_share or config.grip_share, hold
         self.offset = car_d - lanes.base.at(old.d, s)
         self.ahead = lanes.base.ahead(s)
         self.back = lanes.base.length - self.ahead
         self.order = np.argsort(self.ahead)
 
-    def _share(self, start, distance):
+    def _share(self, start, distance, shape=smoothstep):
         c = self.config
-        kept = 1.0 - smoothstep((self.ahead - start) / distance)
+        kept = 1.0 - shape((self.ahead - start) / distance)
         closing = self.back <= c.behind + c.rejoin
         kept[closing] = 1.0 - smoothstep((self.back[closing] - c.behind) / c.rejoin)
         return kept
 
     def make(self, braking, length):
-        """(line, highest speed at the car from which it can be driven, highest curvature, share of speed kept)
+        """(function that makes the line, highest speed at the car from which it can be driven, highest curvature, share of speed kept)
 
         Speeds are those of the car; the line gets them divided by the speed scale of the controller. All
         braking for the turn is done before it: braking and turning together make the rear slide."""
         c, limits, scale = self.config, self.lanes.limits, self.scale
-        share = self._share(braking, length)
+        share = self._share(braking, length, self.shape)
         # Not clipped to the corridor: a mix of two lines inside it stays inside, and cutting off the
         # car's own offset would put a kink into the line.
         fade = self._share(0.0, min(braking + length, c.offset_length))
@@ -89,7 +108,7 @@ class _Blend:
         kappa, ds = np.abs(curvature(xy)), steps(xy)
         # Never driven (the reference is replaced before the car is back), so it must not slow the car either.
         kappa[self.back <= c.behind + c.rejoin] = 0.0
-        a_y, a_dec = c.grip_share * limits['a_y'], c.grip_share * limits['a_dec']
+        a_y, a_dec = self.grip_share * limits['a_y'], c.grip_share * limits['a_dec']
         possible = np.sqrt(a_y / np.maximum(kappa, 1e-6))
         turn = self.order[(self.ahead[self.order] >= braking) & (self.ahead[self.order] <= braking + length)]
         possible[turn] = np.minimum.accumulate(possible[turn][::-1])[::-1]
@@ -100,10 +119,20 @@ class _Blend:
             used = min(entry, possible[i]) ** 2 * kappa[i] / a_y
             entry = min(possible[i], np.sqrt(entry ** 2 + 2.0 * a_dec * np.sqrt(max(0.0, 1.0 - used ** 2)) * ds[i]))
         wanted = scale * (share * self.old.v + (1.0 - share) * self.target.v)
+        if self.hold is not None:
+            wanted[part] = self.hold
         kept = float(np.min(np.minimum(possible, wanted)[part] / wanted[part]))
-        v = limit_speed(np.minimum(possible, wanted), kappa, ds, a_y, limits['a_acc'], a_dec) / scale
-        return (Reference(d, v, float(braking + length), float(braking), self.start_s),
-                float(entry), float(kappa[part].max()), kept)
+
+        def line():
+            v = limit_speed(np.minimum(possible, wanted), kappa, ds, a_y, limits['a_acc'], a_dec) / scale
+            return Reference(d, v, float(braking + length), float(braking), self.start_s)
+        return (line, float(entry), float(kappa[part].max()), kept)
+
+
+def blend_line(lanes, old, target_line, braking, length, s, car_d, config, scale=1.0, shape=smoothstep,
+               grip_share=None, hold=None):
+    """The line of one given change. `hold` [m/s] keeps that speed through the turn instead of the lines' own."""
+    return _Blend(lanes, old, target_line, s, car_d, config, scale, shape, grip_share, hold).make(braking, length)[0]()
 
 
 def _lengths(first, last, step):
@@ -129,7 +158,7 @@ def plan_change(lanes, old, target_line, s, car_d, speed, config, scale=1.0):
                 break
         if over == 0.0:
             break
-    return best[1]
+    return best[1]()
 
 
 def plan_recovery(lanes, old, target_line, s, car_d, speed, config, scale=1.0):
@@ -145,10 +174,10 @@ def plan_recovery(lanes, old, target_line, s, car_d, speed, config, scale=1.0):
             if too_fast == 0.0:
                 break
         over = max(kappa / allowed - 1.0, 0.0)
-        score = kept - 10.0 * over - too_fast - config.recovery_length_cost * line.length
+        score = kept - 10.0 * over - too_fast - config.recovery_length_cost * (braking + length)
         fits = over == 0.0 and too_fast == 0.0 and kept >= 1.0 - config.recovery_speed_loss
         if best is None or score > best[0] or fits:
             best = (score, line)
         if fits:
             break
-    return best[1]
+    return best[1]()
