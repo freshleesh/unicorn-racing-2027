@@ -151,6 +151,17 @@ Computed on `map_1222_2036` with an ideal car (no tyres, no controller), the obs
 
 The remaining `STOP`s last 0.1 to 1.6 s: the car brakes to about 2 m/s and then finds a lane. Accepting the speed of the present line up to the turn would leave fewer of them; `grip_share` above 1.0 would plan turns beyond the raceline's limit.
 
+The same on the car computer with its ff controller (Rust) and a kinematic car, isolated from the car, scale 1.0, 22 s (two to three passes) at each place. Smallest gap to the obstacle:
+
+| Obstacle at s | `grip_share` 0.8 | 0.95 (default) | 0.95, margins 0.06 to 0.08 m wider |
+|---|---|---|---|
+| 3.8 | 0.15 m | 0.11 m | 0.22 m |
+| 9.5 | 0.18 m | 0.16 m | 0.25 m |
+| 13.3 | 0.04 m | 0.03 m | 0.04 m |
+| 26.6 | 0.28 m | 0.17 m | 0.26 m |
+
+At s 13.3 the car cuts the bend by 0.12 to 0.14 m, nearly the whole planned gap. The body was up to 0.025 m over the wall mask. No run stood still in front of the obstacle, also not with the old code, so the full stops seen on the real car are not reproduced.
+
 ## Still open
 
 - The simulated tyres held up to 8 m/s^2 in the swerves. The car's tyres level off near 4.5 m/s^2, so distances for `SWERVE` are not valid for the car until they are measured.

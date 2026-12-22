@@ -62,11 +62,11 @@ class LaneChanger(Node):
         topic = p('obstacle_topic', '/obstacles/poses')
         with_diameters = p('obstacle_circles_topic', '')
         # clouds of an obstacle map that confirms and remembers by itself
-        clouds = [name for name in p('obstacle_cloud_topics', ['']) if name]
+        clouds = [c for c in p('obstacle_cloud_topics', ['']) if c]
         self.clouds, self.cloud_time = {}, None
         if self.avoid and clouds:
-            for name in clouds:
-                self.create_subscription(PointCloud2, name, lambda m, name=name: self.on_cloud(name, m), 1)
+            for c in clouds:
+                self.create_subscription(PointCloud2, c, lambda m, c=c: self.on_cloud(c, m), 1)
             self.create_timer(2.0, self.check_clouds)
         elif self.avoid and with_diameters:
             self.create_subscription(ObstacleCircles, with_diameters, self.on_circles, 10)
