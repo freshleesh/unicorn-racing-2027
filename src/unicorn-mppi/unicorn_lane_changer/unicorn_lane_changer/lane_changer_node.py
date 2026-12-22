@@ -12,7 +12,7 @@ from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import PointCloud2
-from std_msgs.msg import Int8, String
+from std_msgs.msg import Empty, Int8, String
 from visualization_msgs.msg import Marker, MarkerArray
 
 from unicorn_lane_changer.avoidance import AvoidanceConfig, ObstacleMemory
@@ -21,6 +21,7 @@ from unicorn_lane_changer.local_path import path_columns, stations_ahead
 from unicorn_lane_changer.obstacle_points import Sightings, circles, cloud_xy
 from unicorn_lane_changer.state_machine import LaneStateMachine
 from unicorn_lane_changer.transition import TransitionConfig
+from unicorn_speed_fit.apply import RESET_TOPIC, TOPIC
 from unicorn_mppi_msgs.msg import LaneState, ObstacleCircles, ReferenceLine
 
 COLORS = [(1.0, 1.0, 1.0), (0.2, 0.5, 1.0), (1.0, 0.6, 0.1), (0.2, 0.9, 0.3), (1.0, 0.3, 0.3), (0.7, 0.4, 1.0)]
@@ -87,6 +88,12 @@ class LaneChanger(Node):
         self.create_subscription(Int8, '/lane_changer/request', self.on_request, 10)
         self.create_subscription(String, '/ff/state', self.on_ff_state, 10)
 
+        # what the speed fit node publishes stays in use when that node is stopped
+        self.file_speeds = self.lanes.v.copy(), {k: self.lanes.limits[k] for k in ('a_y', 'a_acc', 'a_dec')}
+        self.estimate = None
+        self.create_subscription(String, TOPIC, self.on_speeds, latched)
+        self.create_subscription(Empty, RESET_TOPIC, self.on_speed_reset, 10)
+
         self.path_pub = None
         path_topic = p('path_topic', '')        # for controllers that follow a planner's local path (ur-racestack)
         self.path_length = p('path_length', 15.0)
@@ -117,6 +124,23 @@ class LaneChanger(Node):
         scale = json.loads(m.data).get('speed_scale', self.scale)
         if 0.05 <= scale <= 1.0:
             self.scale, self.scale_time = scale, time.monotonic()
+
+    def on_speeds(self, m):
+        data = json.loads(m.data)
+        # read_line() leaves out a last point that repeats the first one
+        speeds = np.array(data['speeds'], float)[:, :self.lanes.base.n]
+        if data['raceline_sha256'] != self.lanes.sha256 or speeds.shape != self.lanes.v.shape:
+            self.get_logger().error('speeds for another map or other lanes: ignored', throttle_duration_sec=5.0)
+            return
+        self.machine.offer_speeds(speeds, data['limits'])
+        self.estimate = data['estimate']
+
+    def on_speed_reset(self, _):
+        if self.odom is not None and abs(self.odom.twist.twist.linear.x) > 0.2:
+            return
+        speeds, limits = self.file_speeds
+        self.machine.offer_speeds(speeds.copy(), dict(limits))
+        self.estimate = None
 
     def on_odom(self, m):
         self.odom = m
@@ -239,7 +263,8 @@ class LaneChanger(Node):
                   'current_lane': self.machine.current_lane, 'target_line': self.machine.target}
         if position is not None:
             values.update(s=float(position[0]), d=float(position[1]), error=float(self.machine.error))
-        self.status_pub.publish(String(data=json.dumps({**values, 'maneuver': self.machine.maneuver})))
+        self.status_pub.publish(String(data=json.dumps(
+            {**values, 'maneuver': self.machine.maneuver, 'speed_fit': self.estimate})))
         if self.state_pub is None:
             return
         m = LaneState(**values)

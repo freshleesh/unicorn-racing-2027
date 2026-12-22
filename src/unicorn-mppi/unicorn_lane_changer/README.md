@@ -25,6 +25,8 @@ ros2 launch unicorn_lane_changer racestack.launch.py map:=map_1215_1631 maps_roo
 ```
 
 There the lane changer is a planner and nothing else: `racestack.launch.py` starts only the lane changer, which publishes the present reference as a local path on `/behavior_strategy` (`ur_msgs/BehaviorStrategy`, 15 m from the car on, 50 Hz). Any controller that follows this topic drives it: the stack's `ff_controller` (Rust or Python) or L1. Only one planner may run at a time.
+
+With `unicorn_speed_fit` running, the speeds of all lines and the limits used for lane changes and avoidance come from `/speed_fit/profiles`; the last ones stay when it is stopped.
 The path has the speeds of the lanes. ff multiplies them with its own `speed_scale`, which the lane changer reads from `/ff/state`; for other controllers it plans with 1.0 (parameter `speed_scale`).
 It reads the points of the Obstacle map module (`/obstacle_map/static` and `/obstacle_map/dynamic`), not its circles: the circle around a long object at a wall also covers free lanes. That map confirms and remembers obstacles by itself, so `obstacle_confirm` does not apply. Without it nothing is avoided (a warning says so); if it goes silent, its last obstacles are kept. Obstacles count from 8 m ahead of the rear axle (`avoidance.horizon`).
  If the planner stops, ff goes back to the raceline after 0.3 s and drives on without avoidance; L1 stops after 0.2 s.

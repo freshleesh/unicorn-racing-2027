@@ -36,6 +36,7 @@ class LaneSet:
         self.lower, self.upper = corridor['lower'], corridor['upper']
         self.wall_left, self.wall_right = corridor['wall_left'], corridor['wall_right']
         self.limits, self.field, self.raceline_kappa = limits, field, raceline_kappa
+        self.sha256 = ''            # of the raceline file
         self.count = len(self.d) - 1
         # The lanes have bends sharper than the limit for changes. Highest curvature of each line within 0.3 m,
         # because a blend of two lines has its bend between theirs.
@@ -65,10 +66,12 @@ class LaneSet:
         walls = np.load(os.path.join(folder, 'drivable.npz'))
         if len(rows) != base.n or any(len(t['d_m']) != base.n for t in lanes):
             raise RuntimeError(f'{folder}: lane files do not match the raceline')
-        return cls(base, [np.zeros(base.n)] + [t['d_m'] for t in lanes],
-                   [line['vx_mps']] + [t['vx_mps'] for t in lanes], corridor, meta['limits'],
-                   DistanceField(walls['free'], float(walls['resolution']), walls['origin']),
-                   line['kappa_radpm'])
+        out = cls(base, [np.zeros(base.n)] + [t['d_m'] for t in lanes],
+                  [line['vx_mps']] + [t['vx_mps'] for t in lanes], corridor, meta['limits'],
+                  DistanceField(walls['free'], float(walls['resolution']), walls['origin']),
+                  line['kappa_radpm'])
+        out.sha256 = meta['raceline_sha256']
+        return out
 
     def nearest(self, s, d, previous=0, hysteresis=0.03):
         """Lane (1..N) closest to offset d at s; `previous` is kept until another is clearly closer."""

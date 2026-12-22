@@ -7,6 +7,7 @@ leaves it for an obstacle and goes back to it.
 import math
 
 from unicorn_lane_changer.avoidance import FREE, SLOW, SWERVE, AvoidanceConfig, Planner
+from unicorn_speed_fit.apply import blend
 from unicorn_lane_changer.transition import Reference, TransitionConfig, plan_change, plan_recovery
 
 GB_TRACK, TRANSITION, RECOVERY = 'GB_TRACK', 'TRANSITION', 'RECOVERY'
@@ -38,6 +39,9 @@ class LaneStateMachine:
         self.braked = -1            # station from which SLOW has its speed
         self.margin = self.planner.config.keep_margin       # [m] below it the present plan is replaced
         self.obstacles = []
+        self.offered = None         # (speeds of all lines, limits) that wait for the end of a manoeuvre
+        self.blended = None         # reference on which the car goes over to new speeds
+        self.since_blend = 0.0
 
     def _line(self, number):
         return Reference(self.lanes.d[number], self.lanes.v[number])
@@ -45,6 +49,22 @@ class LaneStateMachine:
     def _set_reference(self, reference):
         self.reference = reference
         self.revision += 1
+
+    def offer_speeds(self, speeds, limits):
+        """New speeds of the raceline and the lanes, and the a_y, a_acc and a_dec they were made with."""
+        self.offered = (speeds, limits)
+
+    def _take_speeds(self):
+        if self.offered is None or self.moving or self.held:
+            return
+        speeds, limits = self.offered
+        self.offered = None
+        self.lanes.v = speeds
+        self.lanes.limits = {**self.lanes.limits, **limits}
+        line = self._line(self.target)
+        self.blended = Reference(line.d, blend(self.reference.v, line.v, self.lanes.base.ahead(self.s)))
+        self.since_blend = 0.0
+        self._set_reference(self.blended)
 
     @property
     def moving(self):
@@ -161,8 +181,13 @@ class LaneStateMachine:
         self.yaw = yaw
         if self.s is not None:
             length = self.lanes.base.length
-            self.travelled += (s - self.s + length / 2.0) % length - length / 2.0
+            step = (s - self.s + length / 2.0) % length - length / 2.0
+            self.travelled += step
+            self.since_blend += step
         self.s, self.d = s, d
+        if self.reference is self.blended and self.since_blend > self.lanes.base.length / 2.0:
+            self._set_reference(self._line(self.target))    # before the car comes to the blended part again
+        self._take_speeds()
         self.current_lane = self.lanes.nearest(s, d, self.current_lane)
         if not self.moving or self.travelled < self.reference.length:
             return False
