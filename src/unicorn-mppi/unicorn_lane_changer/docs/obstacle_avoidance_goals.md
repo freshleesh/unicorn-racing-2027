@@ -67,6 +67,31 @@ When the present reference is blocked, the first stage that is possible is used:
 - A `SWERVE` is not changed to `STOP` in its last metre.
 - Obstacles farther than 5 m are ignored with the detector (8 m with the ground truth), because it reports false ones out there.
 
+## Repeated with lanes parallel to the centerline
+
+The results above are from the first lanes (low curvature, evenly spaced). With the present ones, same goals:
+
+| | Result |
+|---|---|
+| A1, A5, A9 | met: 0.33 m; goes on; refused, then avoided with 0.34 m |
+| A2 | met: 4 of 4, 0.06 to 0.13 m |
+| A3 | **not met**: 1 of 3 (0.12 m); once 0.03 m and once 0.01 m of contact. 1.5 m at 3.2 m/s is the limit |
+| A4 | met: at rest 0.25 m in front |
+| A6 | met: 0.53 and 0.14 m |
+| A7 | not repeated |
+| A8 | met: 0.30 m |
+
+A1, A4, A6, A8 and A9 ran with `clearance` 0.27, before it was raised to 0.29.
+
+Obstacles on the raceline, one every 0.5 m, that end in `STOP` (computed at 0.7 of the raceline speed):
+
+| Known this far ahead | Map | First lanes | Present lanes |
+|---|---|---|---|
+| 3.8 m | `map_1127_1959` | 26 of 52 | 23 of 52 |
+| 3.8 m | `map_1123_1442` | 0 of 59 | 2 of 59 |
+| 2.0 m | `map_1127_1959` | 35 of 52 | 36 of 52 |
+| 2.0 m | `map_1123_1442` | 7 of 59 | 13 of 59 |
+
 ## Still open
 
 - The simulated tyres held up to 8 m/s^2 in the swerves. The car's tyres level off near 4.5 m/s^2, so distances for `SWERVE` are not valid for the car until they are measured.

@@ -1,12 +1,13 @@
-"""Make the lanes of a map offline from its raceline and grid.
+"""Make the lanes of a map offline: parallel to its centerline, as offsets from its raceline.
 
-    ros2 run unicorn_lane_changer make_lanes map_1127_1959 [--count 5] [--clearance 0.27]
+    ros2 run unicorn_lane_changer make_lanes map_1127_1959 [--count 5] [--clearance 0.29]
 
-Input : maps/<map>/raceline/{raceline.csv, track_mask.png, speed_profile.yaml}, maps/<map>/grid/
+Input : maps/<map>/raceline/{raceline.csv, global_waypoints.json, track_mask.png, speed_profile.yaml}, maps/<map>/grid/
 Output: maps/<map>/raceline/lanes/{lane_1..N.csv (raceline.csv columns + d_m), corridor.csv, lanes.yaml, lanes.png}
 """
 import argparse
 import importlib.util
+import json
 import os
 import sys
 
@@ -30,6 +31,13 @@ def load_free(map_dir, name):
     if mask.shape != free.shape:
         raise RuntimeError(f'track_mask.png {mask.shape} and the grid {free.shape} differ in size')
     return np.flipud(free & mask), float(meta['resolution']), meta['origin']
+
+
+def load_center(raceline_dir):
+    """Points of the centerline that tools/raceline/make_raceline.py found."""
+    with open(os.path.join(raceline_dir, 'global_waypoints.json')) as handle:
+        points = json.load(handle)['centerline_waypoints']['wpnts']
+    return np.array([[p['x_m'], p['y_m']] for p in points])
 
 
 def team_speed_profile(workspace):
@@ -81,15 +89,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('map')
     ap.add_argument('--count', type=int, default=5)
-    ap.add_argument('--clearance', type=float, default=0.27,
+    ap.add_argument('--clearance', type=float, default=0.29,
                     help='[m] rear axle centre to the track mask edge; covers 0.12 m half width, the front corner '
                          'that swings out in bends and the tracking error')
     ap.add_argument('--kappa-max', type=float, default=0.9,
                     help='[1/m] raised to the raceline maximum when that is higher')
-    ap.add_argument('--weight', type=float, default=4.0,
-                    help='[1/m^4] pull towards even spacing against low curvature; bends shorter than '
+    ap.add_argument('--weight', type=float, default=100.0,
+                    help='[1/m^4] pull towards the parallel line against low curvature; only bends shorter than '
                          'weight^(-1/4) m are smoothed out')
-    ap.add_argument('--slope', type=float, default=0.3, help='how fast the corridor may widen, m per m')
+    ap.add_argument('--slope', type=float, default=1.0, help='how fast the corridor may widen, m per m')
     a = ap.parse_args(argv)
     if a.count < 2:
         ap.error('--count must be at least 2')
@@ -107,8 +115,8 @@ def main(argv=None):
         settings = yaml.safe_load(handle)
     team = team_speed_profile(workspace)
 
-    offsets, lower, upper, limits = make_lanes(
-        base, field, a.count, a.clearance, a.slope, a.kappa_max, a.weight)
+    offsets, lower, upper, limits, targets = make_lanes(
+        base, field, load_center(raceline_dir), a.count, a.clearance, a.slope, a.kappa_max, a.weight)
     left, right = wall_offsets(base, field)
     out = os.path.join(raceline_dir, 'lanes')
     os.makedirs(out, exist_ok=True)
@@ -129,7 +137,8 @@ def main(argv=None):
         raised = f' (limit raised to {limits[i]:.2f})' if limits[i] > max(
             a.kappa_max, np.abs(curvature(base.xy)).max()) + 1e-6 else ''
         print(f'  lane {i + 1}: {ds.sum():.1f} m, lap {lap:.1f} s, max curvature '
-              f'{np.abs(table["kappa_radpm"]).max():.2f}{raised}, clearance {field(xy).min():.2f} m{gap}')
+              f'{np.abs(table["kappa_radpm"]).max():.2f}{raised}, clearance {field(xy).min():.2f} m, '
+              f'more than 5 cm off the parallel line on {100 * np.mean(np.abs(d - targets[i]) > 0.05):.0f} %{gap}')
     meta = {'count': a.count, 'raceline_sha256': digest(raceline),
             'settings': {'clearance': a.clearance, 'kappa_max': a.kappa_max, 'weight': a.weight, 'slope': a.slope},
             'limits': {'a_y': float(settings['a_y']), 'a_acc': float(settings['a_acc']),

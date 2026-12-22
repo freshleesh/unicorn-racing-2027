@@ -30,7 +30,7 @@ class AvoidanceConfig:
     clear_beyond: float = 3.0   # [m] a lane must be free this far behind the first obstacle
     gentle_max_length: float = 6.0      # [m]
     gentle_grip: float = 0.6    # share of the a_y of the raceline
-    short_length: float = 1.5   # [m] of the turn after braking
+    short_length: float = 1.5   # [m] shortest turn after braking
     swerve_min_length: float = 0.8      # [m]
     swerve_max_length: float = 6.0      # [m] to a lane far aside the car gets out of the way sooner
     swerve_min_speed: float = 0.5       # [m/s]
@@ -181,6 +181,9 @@ class Planner:
         def choose(starts, lengths, shape, a_y, allowed, wall, enough, margin=c.margin):
             """Rows of (target, start, length) that are drivable and free, best first."""
             t, b, n = (g.ravel() for g in np.meshgrid(targets, starts, lengths, indexing='ij'))
+            # a turn that has hardly begun at the obstacle cannot clear it
+            begun = b + 0.25 * n < first + c.front
+            t, b, n = t[begun], b[begun], n[begun]
             if not len(t):
                 return []
             lines = window.lines(t, b, n, shape)
@@ -221,8 +224,8 @@ class Planner:
                 _, start, length = max((f for f in found if f[0] == target and f[3] == tight),
                                           key=lambda f: (f[2], -f[1]))[:3]
                 return Plan(GENTLE, target, make(target, start, length))
-        braking = lead + np.arange(0.0, min(self.transition.max_braking, max(first, 0.0)) + 1e-6, 0.2)
-        found = choose(braking, np.arange(c.short_length, self.transition.length + 1e-6, 0.5), smoothstep,
+        braking = lead + np.arange(0.0, min(self.transition.max_braking, max(first, 0.0)) + 1e-6, 0.3)
+        found = choose(braking, np.arange(c.short_length, c.gentle_max_length + 1e-6, 0.5), smoothstep,
                        a_y, allowed, c.wall_margin, 0.0, c.brake_margin)
         if found:
             return Plan(BRAKE, found[0][0], make(*found[0][:3]))

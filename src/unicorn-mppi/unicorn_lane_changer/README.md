@@ -1,6 +1,6 @@
 # unicorn_lane_changer
 
-Parallel lanes around the global raceline, made offline, and the state machine that moves the car between them while driving.
+Lanes parallel to the track centerline, made offline, and the state machine that moves the car between them while driving.
 It goes around static obstacles by itself, or stops for them. Lines can also be requested on a topic, for which there is a keyboard node.
 
 ## Run
@@ -47,14 +47,18 @@ A request for the present target, for an unknown line, or without fresh odometry
 
 ## How the lanes are made
 
-1. Along every normal of the raceline, the car centre may move left and right as long as it keeps `clearance` (0.27 m, for the rear axle centre: half the car width, the front corner in bends and the tracking error) to the drivable area (grid and `track_mask.png`). That gives the corridor `[lower, upper]`; it always contains the raceline.
-2. The corridor is divided evenly: lane 1 on the left edge, lane N on the right edge.
-3. Every lane is an iterative QP over its offsets `d`: minimum `sum(kappa^2 + weight (d - even spacing)^2) ds` inside the corridor, with `|kappa| <= kappa_max` and no crossing of the previous lane. The curvature is linearized again after each solution.
+Only the global raceline is optimized. The lanes share out the track:
+
+1. The centerline is the one `tools/raceline/make_raceline.py` stored in `global_waypoints.json`. It is lane 3 of 5.
+2. The way from it to each wall is divided into three equal parts; the two dividing lines are lanes 2 and 1 on the left, 4 and 5 on the right. With `--count N` the way is divided into (N + 1) / 2 parts.
+3. A lane leaves that line only where the car could not drive it: `|kappa| <= kappa_max` (0.9 1/m; the centerline itself reaches 2.7, the steering gives 1.2), the rear axle centre at least `clearance` (0.29 m) from the drivable area's edge (grid and `track_mask.png`), and no crossing of the previous lane. This is an iterative QP, `min sum(weight (d - parallel line)^2 + kappa^2) ds`, with `weight` 100 so high that the curvature term only smooths bends shorter than 0.3 m. `make_lanes` prints on how much of its length a lane is more than 5 cm off the parallel line.
 4. The speed is that of `tools/raceline/speed_profile.py` with the settings in the map's `speed_profile.yaml`.
+
+All lines are stored as offsets `d` along the normals of the raceline, so changing between them is a blend of two offsets.
 
 Files in `maps/<map>/raceline/lanes/`: `lane_<n>.csv` (columns of `raceline.csv` plus `d_m`), `corridor.csv`, `lanes.yaml`, `lanes.png`. The node refuses lanes made for another version of `raceline.csv`.
 
-The spacing follows the track width. Where the track is narrow, or a bend needs the whole width to stay below `kappa_max`, lanes come together and changing lane there moves the car little or not at all.
+The spacing follows the track width. Where the track is narrower than about 1.7 m, `clearance` moves lanes 1 and 5 inwards. Lanes follow the corners of the track, so they are slower than the raceline.
 
 ## Transitions
 
@@ -79,7 +83,7 @@ When an obstacle blocks the present reference, the first stage that is possible 
 | Stage | What it does |
 |---|---|
 | `GENTLE` | the longest lane change (2.5 to 6 m) that clears the obstacle without extra braking, at 0.6 of a_y |
-| `BRAKE` | brakes on the present line, then turns within 1.5 to 2.5 m |
+| `BRAKE` | brakes on the present line, then turns within 1.5 to 6 m |
 | `SWERVE` | keeps its speed and turns at the limit of steering or tyres, then back the other way onto the lane; only when stopping is impossible or needs more room |
 | `STOP` | stands still 0.35 m in front of the obstacle (planned) and goes on when a line is free |
 

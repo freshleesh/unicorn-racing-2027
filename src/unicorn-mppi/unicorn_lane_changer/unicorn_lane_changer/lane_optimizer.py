@@ -1,4 +1,4 @@
-"""Lane corridor from the map and the iterative QP (minimum curvature) that turns it into parallel lanes."""
+"""Lanes parallel to the track centerline, changed by a QP only where the car could not drive them."""
 import numpy as np
 import quadprog
 
@@ -97,17 +97,45 @@ def solve_lane(base, target, lower, upper, kappa_max, weight, iterations=30, tru
     return d, limit
 
 
-def make_lanes(base, field, count=5, clearance=0.25, slope=0.3, kappa_max=0.9, weight=1.0):
-    """Offsets of `count` lanes, lane 1 leftmost, and the corridor (lower, upper) of the car centre."""
+def center_offsets(base, center, left, right):
+    """Where the normals of the base line cross the centerline (closed polyline), between the walls."""
+    start, along = center, np.roll(center, -1, axis=0) - center
+    out = np.full(base.n, np.nan)
+    for i in range(base.n):
+        rel, normal = start - base.xy[i], base.normal[i]
+        cross = along[:, 0] * normal[1] - along[:, 1] * normal[0]
+        safe = np.where(np.abs(cross) < 1e-9, np.inf, cross)
+        on_segment = (rel[:, 1] * normal[0] - rel[:, 0] * normal[1]) / safe
+        offset = (along[:, 0] * rel[:, 1] - along[:, 1] * rel[:, 0]) / safe
+        hit = (on_segment >= 0.0) & (on_segment <= 1.0) & np.isfinite(safe) & (offset > -right[i]) & (offset < left[i])
+        if hit.any():
+            out[i] = offset[hit][np.argmin(np.abs(offset[hit]))]
+    known = np.isfinite(out)
+    if not known.any():
+        raise RuntimeError('the centerline does not run along the raceline')
+    return np.interp(base.s, base.s[known], out[known], period=base.length)
+
+
+def lane_targets(center, left, right, count):
+    """The centerline in the middle, the others dividing the way from it to each wall evenly."""
+    middle = (count - 1) / 2.0
+    shares = (middle - np.arange(count)) / (middle + 1.0)
+    return np.array([center + f * (left - center if f > 0.0 else right + center) for f in shares])
+
+
+def make_lanes(base, field, center, count=5, clearance=0.29, slope=1.0, kappa_max=0.9, weight=100.0):
+    """Offsets of `count` lanes, lane 1 leftmost, the corridor (lower, upper) of the car centre, the curvature
+    limits used and the undisturbed targets. `center` holds the points of the centerline."""
     left, right = reach(base, field, clearance)
     upper, lower = limit_slope(left, base, slope), -limit_slope(right, base, slope)
+    walls = wall_offsets(base, field)
+    targets = lane_targets(center_offsets(base, center, *walls), *walls, count)
     kappa_max = max(kappa_max, float(np.abs(curvature(base.xy)).max()))
     lanes, limits = [], []
-    for i in range(count):
-        share = i / (count - 1)
+    for target in targets:
         # the previous lane bounds this one, so lanes may touch but never cross
         ceiling = lanes[-1] if lanes else upper
-        d, used = solve_lane(base, upper + share * (lower - upper), lower, ceiling, kappa_max, weight)
+        d, used = solve_lane(base, target, lower, ceiling, kappa_max, weight)
         lanes.append(d)
         limits.append(used)
-    return np.array(lanes), lower, upper, limits
+    return np.array(lanes), lower, upper, limits, targets
