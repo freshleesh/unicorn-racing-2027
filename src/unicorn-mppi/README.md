@@ -13,6 +13,7 @@ Everything here builds and runs without Gazebo. The simulator lives in `src/sim-
 | `unicorn_mppi` | ROS node `mppi_node`; `mppi.launch.py` (publishes `/drive`) and `racestack.launch.py` (ur-racestack). |
 | `unicorn_mppi_msgs` | `MppiDiagnostics`, `GtState`, `ObstacleCircles`, `ReferenceLine`, `LaneState`. |
 | `unicorn_lane_changer` | Parallel lanes around the raceline (offline IQP) and the state machine that changes between them; keyboard input for now. |
+| `unicorn_speed_fit` | Learns the acceleration limits while driving and fits the speed profiles of the raceline and the lanes to them. |
 | `unicorn_obstacle_adapter` | racestack's obstacle map to `ObstacleCircles`; empty without `ur_msgs`. |
 | `unicorn_state_estimation` | EKF fusing IMU, wheel speed, commands and delayed localization poses; `/state_estimator/odom`. |
 | `unicorn_friction_estimation` | Online grip and cornering scales, `/friction_estimator/scales`. |
