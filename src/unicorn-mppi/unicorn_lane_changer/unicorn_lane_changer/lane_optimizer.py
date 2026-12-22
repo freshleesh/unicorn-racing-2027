@@ -34,6 +34,8 @@ def limit_slope(values, base, slope):
     """Largest function below `values` whose change per metre is at most `slope` (closed line)."""
     gap = np.abs(base.s[:, None] - base.s[None, :])
     gap = np.minimum(gap, base.length - gap)
+    if np.isinf(slope):
+        return values
     return np.min(values[None, :] + slope * gap, axis=1)
 
 
@@ -58,7 +60,7 @@ def reach(base, field, clearance, step=0.01, limit=3.0, fold=0.8):
     return out[0], out[1]
 
 
-def wall_offsets(base, field, step=0.01, limit=3.0):
+def wall_offsets(base, field, step=0.01, limit=3.0, slope=1.0):
     """Offsets of the first wall left and right of the base line, measured along its normals."""
     offsets = np.arange(0.0, limit + step, step)
     out = []
@@ -66,7 +68,7 @@ def wall_offsets(base, field, step=0.01, limit=3.0):
         free = field(base.xy[:, None, :] + side * offsets[None, :, None] * base.normal[:, None, :]) > 0.0
         free[:, 0] = True
         count = np.where(free.all(axis=1), free.shape[1], np.argmin(free, axis=1))
-        out.append(limit_slope(offsets[count - 1], base, 1.0))
+        out.append(limit_slope(offsets[count - 1], base, slope))
     return out[0], out[1]
 
 
@@ -92,10 +94,14 @@ def line_offsets(base, line, left, right):
 def make_lanes(base, free, resolution, origin, count=5, body_gap=0.05, smoothing=0.7, slope=1.0):
     """Offsets of `count` lanes, lane 1 leftmost, and the corridor (lower, upper) of the car centre."""
     field = DistanceField(free, resolution, origin)
-    walls = wall_offsets(base, field)
+    # beside the end of an island the wall jumps away, and the lanes with it
+    walls = wall_offsets(base, field, slope=np.inf)
     lanes = []
     for line in lane_lines(Track(free, resolution, origin, base.xy), count, body_gap, smoothing):
         d = line_offsets(base, line, *walls)
+        gap = max(np.min(np.hypot(*(base.points(d) - p).T)) for p in line)
+        if gap > 0.3:
+            raise RuntimeError(f'lane {len(lanes) + 1} cannot be written as offsets from the raceline ({gap:.2f} m off)')
         # lanes may touch but never cross
         lanes.append(np.minimum(d, lanes[-1]) if lanes else d)
     left, right = reach(base, field, HALF_WIDTH + body_gap)

@@ -1,10 +1,11 @@
 import numpy as np
 import pytest
 from synthetic import lanes as straight_lanes
-from synthetic import stadium, track_around
+from synthetic import RESOLUTION, stadium, track_around
 
 from unicorn_lane_changer.geometry import BaseLine, curvature
 from unicorn_lane_changer.lane_optimizer import DistanceField, body_gap, line_offsets, make_lanes, wall_offsets
+from unicorn_lane_changer.lane_shapes import resample
 from unicorn_lane_changer.transition import Reference, TransitionConfig, plan_change
 
 def test_lanes_divide_the_way_from_the_centerline_to_the_walls():
@@ -49,6 +50,19 @@ def test_outer_lanes_keep_to_the_walls_where_the_track_is_narrow():
     base = BaseLine(stadium())
     lanes, *_ = make_lanes(base, *track_around(base, 0.6))
     np.testing.assert_allclose(lanes[[0, -1], 30:50], np.outer([0.43, -0.43], np.ones(20)), atol=0.04)
+
+
+def test_lanes_go_around_the_end_of_a_thin_island():
+    # a wall of 0.3 m between two straights: the raceline swings wide around its ends, lane 1 does not
+    x, y = np.meshgrid(np.arange(-3.0, 13.0, RESOLUTION) + RESOLUTION / 2, np.arange(-3.0, 3.0, RESOLUTION) + RESOLUTION / 2)
+    to_island = np.hypot(x - np.clip(x, 0.0, 10.0), y)
+    free = (to_island > 0.15) & (to_island < 2.2)
+    n = np.linspace(0.0, 2.0 * np.pi, 280, endpoint=False)
+    base = BaseLine(resample(np.column_stack([5.0 - 6.0 * np.cos(n), -1.3 * np.sin(n)]), 0.1))
+    origin = (-3.0, -3.0)
+    lanes, *_ = make_lanes(base, free, RESOLUTION, origin)
+    field = DistanceField(free, RESOLUTION, origin)
+    assert min(body_gap(field, base.points(d)).min() for d in lanes) > 0.02
 
 
 def test_a_track_that_is_not_a_ring_is_refused():

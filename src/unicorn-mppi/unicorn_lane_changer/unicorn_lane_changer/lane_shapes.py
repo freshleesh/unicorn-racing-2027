@@ -5,6 +5,7 @@ from unicorn_lane_changer.transition import smoothstep
 
 STEP = 0.05     # [m] between the points of a line
 FRONT, REAR, HALF_WIDTH = 0.455, 0.125, 0.122   # [m] car outline from the rear axle centre
+SMALL_STEPS = 25
 NARROW, WIDE = 1.5, 2.2     # [m] track widths between which the outer lanes leave the walls
 
 
@@ -86,11 +87,20 @@ def lane_lines(track, count, body_gap, sigma, rounds=80, keep=0.85):
     for i in range(count):
         share = 1.0 - abs(middle - i) / middle
         near, far = (left, right) if i <= middle else (right, left)
-        line = track.contour(near - wanted_distance(near + far, share, HALF_WIDTH + body_gap, count))
-        line = smooth(line, sigma)
-        for _ in range(rounds):
-            line = push(track, line, share, body_gap, count, keep, sigma / 2.0)
-        out.append(smooth(line, 0.05))
+        even = track.contour(near - wanted_distance(near + far, share, HALF_WIDTH + body_gap, count))
+        # Smoothing at once can jump into the end of a thin island, where no wall pushes the line back out.
+        for steps in (1, SMALL_STEPS):
+            line = even
+            for _ in range(steps):
+                line = smooth(line, sigma / steps ** 0.5)
+                if steps > 1:
+                    line = push(track, line, share, body_gap, count, keep, 0.1)
+            for _ in range(rounds):
+                line = push(track, line, share, body_gap, count, keep, sigma / 2.0)
+            line = smooth(line, 0.05)
+            if min(d.min() for d in track.distances(line)) > 0.5 * HALF_WIDTH:
+                break
+        out.append(line)
     return out
 
 
