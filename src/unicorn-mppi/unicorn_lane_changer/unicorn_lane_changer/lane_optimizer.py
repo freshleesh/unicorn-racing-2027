@@ -1,8 +1,9 @@
-"""The room beside the raceline, and lanes as offsets from it."""
+"""The room beside the raceline and the iterative QP (minimum curvature) that lays parallel lanes into it."""
 import numpy as np
 
-from unicorn_lane_changer.geometry import curvature, heading
-from unicorn_lane_changer.lane_shapes import FRONT, HALF_WIDTH, REAR, Track, lane_lines
+from unicorn_lane_changer.geometry import curvature, curvature_jacobian, heading, steps
+
+FRONT, REAR, HALF_WIDTH = 0.455, 0.125, 0.122   # [m] car outline from the rear axle centre
 
 
 class DistanceField:
@@ -34,8 +35,6 @@ def limit_slope(values, base, slope):
     """Largest function below `values` whose change per metre is at most `slope` (closed line)."""
     gap = np.abs(base.s[:, None] - base.s[None, :])
     gap = np.minimum(gap, base.length - gap)
-    if np.isinf(slope):
-        return values
     return np.min(values[None, :] + slope * gap, axis=1)
 
 
@@ -60,7 +59,7 @@ def reach(base, field, clearance, step=0.01, limit=3.0, fold=0.8):
     return out[0], out[1]
 
 
-def wall_offsets(base, field, step=0.01, limit=3.0, slope=1.0):
+def wall_offsets(base, field, step=0.01, limit=3.0):
     """Offsets of the first wall left and right of the base line, measured along its normals."""
     offsets = np.arange(0.0, limit + step, step)
     out = []
@@ -68,43 +67,57 @@ def wall_offsets(base, field, step=0.01, limit=3.0, slope=1.0):
         free = field(base.xy[:, None, :] + side * offsets[None, :, None] * base.normal[:, None, :]) > 0.0
         free[:, 0] = True
         count = np.where(free.all(axis=1), free.shape[1], np.argmin(free, axis=1))
-        out.append(limit_slope(offsets[count - 1], base, slope))
+        out.append(limit_slope(offsets[count - 1], base, 1.0))
     return out[0], out[1]
 
 
-def line_offsets(base, line, left, right):
-    """Where the normals of the base line cross another closed line, between the walls."""
-    start, along = line, np.roll(line, -1, axis=0) - line
-    out = np.full(base.n, np.nan)
-    for i in range(base.n):
-        rel, normal = start - base.xy[i], base.normal[i]
-        cross = along[:, 0] * normal[1] - along[:, 1] * normal[0]
-        safe = np.where(np.abs(cross) < 1e-9, np.inf, cross)
-        on_segment = (rel[:, 1] * normal[0] - rel[:, 0] * normal[1]) / safe
-        offset = (along[:, 0] * rel[:, 1] - along[:, 1] * rel[:, 0]) / safe
-        hit = (on_segment >= 0.0) & (on_segment <= 1.0) & np.isfinite(safe) & (offset > -right[i]) & (offset < left[i])
-        if hit.any():
-            out[i] = offset[hit][np.argmin(np.abs(offset[hit]))]
-    known = np.isfinite(out)
-    if not known.any():
-        raise RuntimeError('the line does not run along the raceline')
-    return np.interp(base.s, base.s[known], out[known], period=base.length)
+def solve_lane(base, target, lower, upper, kappa_max, weight, iterations=30, trust=0.15, tolerance=1e-3):
+    """min sum(kappa^2 + weight (d - target)^2) ds, lower <= d <= upper, |kappa| <= kappa_max.
+
+    The curvature is linearized again around every solution. Returns d and the curvature limit
+    used: it is raised in 5 % steps where the corridor admits no line within kappa_max.
+    """
+    import quadprog     # only for making lanes; the car reads the files without it
+    n = base.n
+    d = np.clip(np.zeros(n), lower, upper)
+    limit = kappa_max
+    eye = np.eye(n)
+    for _ in range(iterations):
+        xy = base.points(d)
+        kappa, jac = curvature(xy), curvature_jacobian(xy, base.normal)
+        ds = steps(xy)[:, None]
+        hessian = 2.0 * (jac.T @ (jac * ds) + weight * np.diag(ds[:, 0])) + 1e-9 * eye
+        rest = kappa - jac @ d
+        gradient = -2.0 * (jac.T @ (rest * ds[:, 0])) + 2.0 * weight * ds[:, 0] * target
+        low, high = np.maximum(lower, d - trust), np.minimum(upper, d + trust)
+        constraints = np.vstack([eye, -eye, jac, -jac]).T
+        while True:
+            b = np.concatenate([low, -high, -limit - rest, -limit + rest])
+            try:
+                new = quadprog.solve_qp(hessian, gradient, constraints, b)[0]
+                break
+            except ValueError:
+                limit *= 1.05
+                if limit > 5.0 * kappa_max:
+                    raise RuntimeError('no line fits the corridor')
+        change = np.abs(new - d).max()
+        d = np.clip(new, lower, upper)
+        if change < tolerance:
+            break
+    return d, limit
 
 
-def make_lanes(base, free, resolution, origin, count=5, body_gap=0.05, smoothing=0.7, slope=1.0):
+def make_lanes(base, field, count=5, clearance=0.27, slope=0.3, kappa_max=0.9, weight=4.0):
     """Offsets of `count` lanes, lane 1 leftmost, and the corridor (lower, upper) of the car centre."""
-    field = DistanceField(free, resolution, origin)
-    # beside the end of an island the wall jumps away, and the lanes with it
-    walls = wall_offsets(base, field, slope=np.inf)
-    lanes = []
-    for line in lane_lines(Track(free, resolution, origin, base.xy), count, body_gap, smoothing):
-        d = line_offsets(base, line, *walls)
-        gap = max(np.min(np.hypot(*(base.points(d) - p).T)) for p in line)
-        if gap > 0.3:
-            raise RuntimeError(f'lane {len(lanes) + 1} cannot be written as offsets from the raceline ({gap:.2f} m off)')
-        # lanes may touch but never cross
-        lanes.append(np.minimum(d, lanes[-1]) if lanes else d)
-    left, right = reach(base, field, HALF_WIDTH + body_gap)
-    upper = np.maximum(limit_slope(left, base, slope), lanes[0])
-    lower = np.minimum(-limit_slope(right, base, slope), lanes[-1])
-    return np.array(lanes), lower, upper
+    left, right = reach(base, field, clearance)
+    upper, lower = limit_slope(left, base, slope), -limit_slope(right, base, slope)
+    kappa_max = max(kappa_max, float(np.abs(curvature(base.xy)).max()))
+    lanes, limits = [], []
+    for i in range(count):
+        share = i / (count - 1)
+        # the previous lane bounds this one, so lanes may touch but never cross
+        ceiling = lanes[-1] if lanes else upper
+        d, used = solve_lane(base, upper + share * (lower - upper), lower, ceiling, kappa_max, weight)
+        lanes.append(d)
+        limits.append(used)
+    return np.array(lanes), lower, upper, limits

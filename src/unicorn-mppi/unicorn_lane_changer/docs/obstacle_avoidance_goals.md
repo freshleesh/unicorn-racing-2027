@@ -162,6 +162,20 @@ The same on the car computer with its ff controller (Rust) and a kinematic car, 
 
 At s 13.3 the car cuts the bend by 0.12 to 0.14 m, nearly the whole planned gap. The body was up to 0.025 m over the wall mask. No run stood still in front of the obstacle, also not with the old code, so the full stops seen on the real car are not reproduced.
 
+## Lanes of minimum curvature again
+
+The lanes that shared out the way between the walls were made for the narrow simulator maps. On `map_1222_2036` (median width 1.78 m) lanes 1, 2 and 5 bent more than the steering allows. Computed as above, 14 obstacles:
+
+| | Wall shares (until now) | Minimum curvature (now) |
+|---|---|---|
+| Highest curvature per lane | 1.0 to 1.6 1/m | 0.5 to 0.9 1/m |
+| Lap time per lane | 9.4 to 11.6 s | 8.4 to 9.3 s |
+| Car outline to wall, smallest | 0.04 m | 0.13 m |
+| First decision at scale 1.0 | 8 `STOP`, 6 `BRAKE` | 8 `STOP`, 6 `BRAKE` |
+| Smallest gap to the obstacle at scale 1.0 | 0.12 m | 0.15 m |
+
+All results above were measured with earlier lanes.
+
 ## Still open
 
 - The simulated tyres held up to 8 m/s^2 in the swerves. The car's tyres level off near 4.5 m/s^2, so distances for `SWERVE` are not valid for the car until they are measured.

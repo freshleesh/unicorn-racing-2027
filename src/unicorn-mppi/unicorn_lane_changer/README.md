@@ -1,6 +1,6 @@
 # unicorn_lane_changer
 
-Lanes that share out the track between its walls, made offline, and the state machine that moves the car between them while driving.
+Parallel lanes of minimum curvature between the walls, made offline, and the state machine that moves the car between them while driving.
 It goes around static obstacles by itself, or stops for them. Lines can also be requested on a topic, for which there is a keyboard node.
 
 ## Run
@@ -28,7 +28,7 @@ There the lane changer is a planner and nothing else: `racestack.launch.py` star
 The path has the speeds of the lanes. ff multiplies them with its own `speed_scale`, which the lane changer reads from `/ff/state`; for other controllers it plans with 1.0 (parameter `speed_scale`).
 It reads the points of the Obstacle map module (`/obstacle_map/static` and `/obstacle_map/dynamic`), not its circles: the circle around a long object at a wall also covers free lanes. That map confirms and remembers obstacles by itself, so `obstacle_confirm` does not apply. Without it nothing is avoided (a warning says so); if it goes silent, its last obstacles are kept. Obstacles count from 8 m ahead of the rear axle (`avoidance.horizon`).
  If the planner stops, ff goes back to the raceline after 0.3 s and drives on without avoidance; L1 stops after 0.2 s.
-Limit the speed to what the car can stop from within the distance at which obstacles are seen: known 6 m ahead, 4.7 m/s was fine and 9 m/s was not. `make_lanes` needs contourpy and matplotlib; the car image has neither, so lanes are made on a laptop and copied to the car.
+Limit the speed to what the car can stop from within the distance at which obstacles are seen: known 6 m ahead, 4.7 m/s was fine and 9 m/s was not. `make_lanes` needs quadprog and matplotlib, which the car image may not have, so lanes are made on a laptop and copied to the car.
 
 ## States
 
@@ -63,20 +63,18 @@ A request for the present target, for an unknown line, or without fresh odometry
 
 ## How the lanes are made
 
-Only the global raceline is optimized. The lanes share out the track:
+Every lane is a racing line of its own, inside the part of the track that the raceline can be shifted in:
 
-1. At every point of the drivable area (grid and `track_mask.png`) the distances to the left and to the right wall are known. Lane 3 of 5 is where they are equal. Where the track is wider than 2.2 m the way from it to each wall is divided into three equal parts; the two dividing lines are lanes 2 and 1 on the left, 4 and 5 on the right. With `--count N` the way is divided into (N + 1) / 2 parts. Below 1.5 m the outer lanes keep only `--body-gap` to the walls, because every centimetre is needed to pass an obstacle there; between the two widths it changes smoothly.
-2. These lines are smoothed over `--smoothing` (0.7 m). Values above 0.9 made kinks on `map_1127_1959`.
-3. At the end of a thin island smoothing could move a lane through the wall; there it is done in small steps with step 4 after each.
-4. Smoothing cuts corners, so a lane is pushed back where it lost more than 15 % of its distance to a wall, or where the outline of the car is closer to a wall than `--body-gap` (0.05 m). `make_lanes` prints what is left (`car to wall`).
-5. The steering limit is not considered. `make_lanes` prints on how many metres a lane bends more than 1.2 1/m, which is 0.38 rad of steering; there the car runs wide.
-6. The speed is that of `tools/raceline/speed_profile.py` with the settings in the map's `speed_profile.yaml`.
+1. The corridor is how far the rear axle can move left and right of the raceline with `--clearance` (0.27 m) to the edge of the drivable area (grid and `track_mask.png`), which leaves 0.15 m beside the car, less at its corners in bends. It widens by at most `--slope` (0.3 m per m).
+2. The lanes are spread evenly over the corridor, lane 1 leftmost.
+3. Every lane is an iterative QP over its offsets `d`: minimum `sum(kappa^2 + weight (d - even spacing)^2) ds` inside the corridor, with `|kappa| <= kappa_max` (0.9 1/m; the steering limit gives 1.2) and no crossing of the previous lane. The curvature is linearized again after each solution. `make_lanes` says so where no line fits and the limit had to be raised.
+4. The speed is that of `tools/raceline/speed_profile.py` with the settings in the map's `speed_profile.yaml`.
 
 All lines are stored as offsets `d` along the normals of the raceline, so changing between them is a blend of two offsets.
 
 Files in `maps/<map>/raceline/lanes/`: `lane_<n>.csv` (columns of `raceline.csv` plus `d_m`), `corridor.csv`, `drivable.npz` (the drivable cells, for the wall check of the avoidance), `lanes.yaml`, `lanes.png`. The node refuses lanes made for another version of `raceline.csv`; it does not notice a changed `track_mask.png`.
 
-The spacing follows the track width. Lanes follow the corners of the track, so they are slower than the raceline.
+The spacing follows the track width. Where the track is narrow, or a bend needs the whole width to stay below `kappa_max`, lanes come together and changing lane there moves the car little or not at all. On such maps (`map_1127_1959`) more obstacles on the raceline end in `STOP`.
 
 ## Transitions
 

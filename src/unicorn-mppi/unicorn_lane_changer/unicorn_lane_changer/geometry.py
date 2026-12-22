@@ -21,6 +21,24 @@ def curvature(xy):
     return cross / np.hypot(*first.T) ** 3
 
 
+def curvature_jacobian(xy, normal):
+    """d(kappa_i)/d(d_j) for xy = base + d * normal; three entries per row."""
+    n = len(xy)
+    first, second = _derivatives(xy)
+    speed = np.hypot(*first.T)
+    cross = first[:, 0] * second[:, 1] - first[:, 1] * second[:, 0]
+    out = np.zeros((n, n))
+    rows = np.arange(n)
+    for shift, a, b in ((-1, -0.5, 1.0), (0, 0.0, -2.0), (1, 0.5, 1.0)):
+        j = (rows + shift) % n
+        d1, d2 = a * normal[j], b * normal[j]
+        d_cross = (d1[:, 0] * second[:, 1] + first[:, 0] * d2[:, 1]
+                   - d1[:, 1] * second[:, 0] - first[:, 1] * d2[:, 0])
+        d_speed = np.sum(first * d1, axis=1) / speed
+        out[rows, j] = d_cross / speed ** 3 - 3.0 * cross * d_speed / speed ** 4
+    return out
+
+
 def steps(xy):
     return np.hypot(*(np.roll(xy, -1, axis=0) - xy).T)
 
