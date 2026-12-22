@@ -1,0 +1,4 @@
+# Values that replace unicorn_control/config/ff_controller.yaml in the simulator (lane_ff.launch.py).
+/**:
+  ros__parameters:
+    ff_preview: 0.11    # [s] steering command -> yaw rate of the Gazebo model; the car's is 0.06

@@ -17,12 +17,16 @@ def _nodes(context):
     ff = {**common, 'pose_topic': arg('odom_topic'), 'speed_scale': float(arg('speed_scale'))}
     if arg('v_max'):
         ff['v_max'] = float(arg('v_max'))
+    # the simulated steering answers later than that of the car
+    overlay = arg('ff_config') or (os.path.join(os.environ.get('UNICORN_WS', ''), 'src/unicorn-mppi/config/SIM/ff_controller.yaml')
+                                   if common['use_sim_time'] else '')
     config = os.path.join(get_package_share_directory('unicorn_control'), 'config', 'ff_controller.yaml')
     return [
         Node(package='unicorn_lane_changer', executable='lane_changer', name='lane_changer', output='screen',
-             parameters=[{**common, 'odom_topic': arg('odom_topic')}]),
+             parameters=[{**common, 'odom_topic': arg('odom_topic'), 'maps_root': arg('maps_root'),
+                          'speed_scale': float(arg('speed_scale'))}]),
         Node(package='unicorn_lane_changer', executable='ff_lane_controller', name='ff_controller',
-             output='screen', parameters=[config, ff])]
+             output='screen', parameters=[config] + ([overlay] if overlay else []) + [ff])]
 
 
 def generate_launch_description():
@@ -30,6 +34,9 @@ def generate_launch_description():
         DeclareLaunchArgument('map', description='map folder with raceline/lanes (made by make_lanes)'),
         DeclareLaunchArgument('speed_scale', default_value='0.3', description='x line speed'),
         DeclareLaunchArgument('v_max', default_value='', description='[m/s]; empty: ff_controller.yaml'),
+        DeclareLaunchArgument('maps_root', default_value='', description='of the lanes; empty: $UNICORN_WS/maps'),
+        DeclareLaunchArgument('ff_config', default_value='', description='yaml with values that replace ff_controller.yaml; '
+                              'empty: config/SIM/ff_controller.yaml with use_sim_time, nothing on the car'),
         DeclareLaunchArgument('odom_topic', default_value='/locest/odometry'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         OpaqueFunction(function=_nodes),

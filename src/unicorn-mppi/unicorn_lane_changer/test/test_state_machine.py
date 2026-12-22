@@ -101,11 +101,11 @@ def test_transition_has_no_kink_when_the_car_is_off_its_line(offset, source, tar
         assert np.abs(kappa).max() <= 0.9 * 1.15
 
 
-def make(track, source, target, start, car, speed=0.0):
+def make(track, source, target, start, car, speed=0.0, scale=1.0):
     old = Reference(track.d[source], track.v[source])
     if target == 0:
-        return plan_recovery(track, old, target, start, car, TransitionConfig())
-    return plan_change(track, old, target, start, car, speed, TransitionConfig())
+        return plan_recovery(track, old, target, start, car, speed, TransitionConfig(), scale)
+    return plan_change(track, old, target, start, car, speed, TransitionConfig(), scale)
 
 
 def test_a_lane_change_is_short_and_a_recovery_long():
@@ -117,10 +117,22 @@ def test_a_lane_change_is_short_and_a_recovery_long():
 def test_a_fast_car_brakes_on_its_line_before_the_turn():
     track = lanes()
     slow, fast = (make(track, 1, 5, 2.0, track.base.at(track.d[1], 2.0), v) for v in (1.0, 3.0))
-    assert slow.braking == 0.0 and fast.braking > 0.0
+    lead = TransitionConfig().lead_time
+    assert slow.braking == 1.0 * lead and fast.braking > 3.0 * lead + 0.2
     assert track.base.at(fast.v, 2.0) >= 3.0 - 0.2
     straight = track.base.ahead(2.0) < fast.braking
     np.testing.assert_allclose(fast.d[straight], track.d[1][straight], atol=1e-6)
+
+
+@pytest.mark.parametrize('scale', [0.5, 1.0])
+@pytest.mark.parametrize('target', [0, 5])
+def test_no_braking_in_the_turn(target, scale):
+    track = lanes()
+    new = make(track, 1, target, 2.0, track.base.at(track.d[1], 2.0), 3.0 * scale, scale)
+    ahead = track.base.ahead(2.0)
+    order = np.argsort(ahead)
+    turn = order[(ahead[order] >= new.braking) & (ahead[order] <= new.braking + 0.6 * (new.length - new.braking))]
+    assert (np.diff(new.v[turn]) >= -1e-6).all()
 
 
 def test_keys():

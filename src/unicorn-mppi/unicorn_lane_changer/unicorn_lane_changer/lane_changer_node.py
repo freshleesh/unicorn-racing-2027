@@ -1,4 +1,5 @@
 """Lane changer node: car position and line requests in, state and the reference line for the controller out."""
+import json
 import math
 import os
 
@@ -9,7 +10,7 @@ from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
-from std_msgs.msg import Int8
+from std_msgs.msg import Int8, String
 from visualization_msgs.msg import Marker, MarkerArray
 
 from unicorn_lane_changer.lane_set import LaneSet
@@ -31,6 +32,7 @@ class LaneChanger(Node):
         self.lanes = LaneSet.load(os.path.join(root, name, 'raceline'))
         self.odom_timeout = p('odom_timeout', 0.2)
         rate = p('rate', 50.0)
+        self.scale = p('speed_scale', 1.0)      # of the controller; ff reports its own, which can change live
         defaults = TransitionConfig()
         config = TransitionConfig(**{k: p(f'transition.{k}', v) for k, v in vars(defaults).items()})
         self.machine = LaneStateMachine(self.lanes, config, p('arrive_error', 0.15))
@@ -45,6 +47,7 @@ class LaneChanger(Node):
         self.active_pub = self.create_publisher(Marker, '/lane_changer/active', latched)
         self.create_subscription(Odometry, p('odom_topic', '/state_estimator/odom'), self.on_odom, 10)
         self.create_subscription(Int8, '/lane_changer/request', self.on_request, 10)
+        self.create_subscription(String, '/ff/state', self.on_ff_state, 10)
 
         self.markers = self.lane_markers()
         self.publish_reference()
@@ -61,6 +64,11 @@ class LaneChanger(Node):
                     return SetParametersResult(successful=False, reason=f'{q.name} must be positive')
                 setattr(self.config, q.name.removeprefix('transition.'), float(q.value))
         return SetParametersResult(successful=True)
+
+    def on_ff_state(self, m):
+        scale = json.loads(m.data).get('speed_scale', self.scale)
+        if 0.05 <= scale <= 1.0:
+            self.scale = scale
 
     def on_odom(self, m):
         self.odom = m
@@ -95,7 +103,7 @@ class LaneChanger(Node):
         if self.machine.update(*position):
             self.get_logger().info(f'-> {self.machine.state}')
         before = self.machine.state
-        accepted, reason = self.machine.request(int(m.data), abs(self.odom.twist.twist.linear.x))
+        accepted, reason = self.machine.request(int(m.data), abs(self.odom.twist.twist.linear.x), self.scale)
         if accepted:
             self.get_logger().info(f'{before} -> {reason} (target {m.data})')
             self.publish_reference()

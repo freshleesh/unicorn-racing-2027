@@ -42,8 +42,9 @@ class LaneStateMachine:
         """[m] The car's offset from the target line, + left."""
         return None if self.s is None else self.d - self.lanes.base.at(self.lanes.d[self.target], self.s)
 
-    def request(self, line, speed=0.0):
-        """(accepted, reason). `speed` [m/s] of the car decides how much it has to brake before the turn."""
+    def request(self, line, speed=0.0, scale=1.0):
+        """(accepted, reason). `speed` [m/s] of the car decides how much it has to brake before the turn,
+        `scale` is what the controller multiplies the speed of a line with."""
         if not GLOBAL_LINE <= line <= self.lanes.count:
             return False, f'no line {line} (0 = global raceline, 1..{self.lanes.count})'
         if self.s is None:
@@ -51,15 +52,15 @@ class LaneStateMachine:
         if line == self.target:
             return False, f'already {self.state}'
         if line == GLOBAL_LINE:
-            new = plan_recovery(self.lanes, self.reference, line, self.s, self.d, self.config)
+            new = plan_recovery(self.lanes, self.reference, line, self.s, self.d, speed, self.config, scale)
         else:
-            new = plan_change(self.lanes, self.reference, line, self.s, self.d, speed, self.config)
+            new = plan_change(self.lanes, self.reference, line, self.s, self.d, speed, self.config, scale)
         self._set_reference(new)
         self.target = line
         self.travelled = 0.0
         self.state = RECOVERY if line == GLOBAL_LINE else TRANSITION
         return True, (f'{self.state} over {new.length - new.braking:.1f} m'
-                      + (f' after {new.braking:.1f} m of braking' if new.braking else ''))
+                      + (f' after {new.braking:.1f} m on the old line' if new.braking else ''))
 
     def update(self, s, d):
         """Called at every position; returns True when the state changed."""

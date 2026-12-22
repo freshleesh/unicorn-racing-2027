@@ -1,6 +1,6 @@
 """Make the lanes of a map offline from its raceline and grid.
 
-    ros2 run unicorn_lane_changer make_lanes map_1127_1959 [--count 5] [--clearance 0.2]
+    ros2 run unicorn_lane_changer make_lanes map_1127_1959 [--count 5] [--clearance 0.27]
 
 Input : maps/<map>/raceline/{raceline.csv, track_mask.png, speed_profile.yaml}, maps/<map>/grid/
 Output: maps/<map>/raceline/lanes/{lane_1..N.csv (raceline.csv columns + d_m), corridor.csv, lanes.yaml, lanes.png}
@@ -81,8 +81,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('map')
     ap.add_argument('--count', type=int, default=5)
-    ap.add_argument('--clearance', type=float, default=0.2,
-                    help='[m] car centre to the track mask edge; the mask is already about 0.1 m inside the walls')
+    ap.add_argument('--clearance', type=float, default=0.27,
+                    help='[m] rear axle centre to the track mask edge; covers 0.12 m half width, the front corner '
+                         'that swings out in bends and the tracking error')
     ap.add_argument('--kappa-max', type=float, default=0.9,
                     help='[1/m] raised to the raceline maximum when that is higher')
     ap.add_argument('--weight', type=float, default=4.0,
