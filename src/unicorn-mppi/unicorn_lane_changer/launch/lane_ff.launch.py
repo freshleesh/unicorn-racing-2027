@@ -26,6 +26,8 @@ def _nodes(context):
                  'avoidance.horizon': 8.0} if truth else {}
     if arg('obstacle_surface_offset'):
         obstacles['obstacle_surface_offset'] = float(arg('obstacle_surface_offset'))
+    if arg('steering_use'):
+        obstacles['transition.steering_use'] = float(arg('steering_use'))
     config = os.path.join(get_package_share_directory('unicorn_control'), 'config', 'ff_controller.yaml')
     return [
         Node(package='unicorn_lane_changer', executable='lane_changer', name='lane_changer', output='screen',
@@ -46,6 +48,8 @@ def generate_launch_description():
                               description='centres from obstacle_node, or /sim/gt_obstacles/poses'),
         DeclareLaunchArgument('obstacle_surface_offset', default_value='', description='[m] from the reported point to '
                               'the centre, away from the car; empty: 0.12 for obstacle_node, 0 for the ground truth'),
+        DeclareLaunchArgument('steering_use', default_value='', description='share of 0.38 rad planned for turns after '
+                              'braking and swerves, above 1 if the car turns tighter; empty: 1.2'),
         DeclareLaunchArgument('maps_root', default_value='', description='of the lanes; empty: $UNICORN_WS/maps'),
         DeclareLaunchArgument('ff_config', default_value='', description='yaml with values that replace ff_controller.yaml; '
                               'empty: config/SIM/ff_controller.yaml with use_sim_time, nothing on the car'),

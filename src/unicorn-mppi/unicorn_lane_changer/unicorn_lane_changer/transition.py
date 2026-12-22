@@ -1,9 +1,13 @@
 """Reference line that leaves one line at the car and joins another one, in offsets from the base line."""
+import math
 from dataclasses import dataclass
 
 import numpy as np
 
 from unicorn_lane_changer.geometry import curvature, steps
+
+
+STEERING_KAPPA = 1.21   # [1/m] 0.38 rad (cmd_gate.yaml) at 0.33 m wheelbase
 
 
 @dataclass
@@ -12,6 +16,7 @@ class TransitionConfig:
     length: float = 2.5         # [m] fixed; made longer only where the steering could not follow
     max_length: float = 5.0     # [m]
     kappa_max: float = 1.0      # [1/m] 0.38 rad of steering give 1.2; the rest is for the controller
+    steering_use: float = 1.2   # share of STEERING_KAPPA for BRAKE and SWERVE; above 1 trusts the car to turn tighter
     lead_time: float = 0.12     # [s] the turn starts this far ahead: the steering cannot follow one that starts at the car
     max_braking: float = 5.0    # [m] driven on the old line first when the car is too fast for the turn
     grip_share: float = 0.8     # of the a_y and a_dec of the raceline used while changing lines
@@ -24,6 +29,15 @@ class TransitionConfig:
     offset_length: float = 3.0  # [m] the car's distance to the old line fades out over this at most
     behind: float = 1.0         # [m] the old line is kept this far behind the car
     rejoin: float = 4.0         # [m] and closed smoothly behind that, for a car that comes round again
+
+    @property
+    def sharp_kappa(self):
+        return self.steering_use * STEERING_KAPPA
+
+    @property
+    def sharp_length(self):
+        """[m] shortest turn worth trying: 0.25 m aside with full curvature one way, then the other."""
+        return 2.0 * math.sqrt(0.25 / self.sharp_kappa)
 
 
 @dataclass

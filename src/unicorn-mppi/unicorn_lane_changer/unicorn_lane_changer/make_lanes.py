@@ -16,8 +16,7 @@ import yaml
 from unicorn_lane_changer.geometry import BaseLine, curvature, heading, read_line, steps, write_line
 from unicorn_lane_changer.lane_optimizer import DistanceField, body_gap, make_lanes, wall_offsets
 from unicorn_lane_changer.lane_set import digest, write_corridor
-
-STEERING_KAPPA = 1.2    # [1/m] 0.38 rad (cmd_gate.yaml) at 0.33 m wheelbase; only for the printed summary
+from unicorn_lane_changer.transition import STEERING_KAPPA
 
 
 def load_free(map_dir, name):
@@ -85,6 +84,7 @@ def main(argv=None):
     ap.add_argument('--count', type=int, default=5)
     ap.add_argument('--body-gap', type=float, default=0.05,
                     help='[m] wanted between the car outline and the edge of the drivable area on every lane')
+    ap.add_argument('--maps-root', default='', help='folder of the map folder; empty: $UNICORN_WS/maps')
     ap.add_argument('--smoothing', type=float, default=0.7,
                     help='[m] along the lane; larger is smoother and cuts more off the corners')
     a = ap.parse_args(argv)
@@ -93,7 +93,7 @@ def main(argv=None):
     workspace = os.environ.get('UNICORN_WS')
     if not workspace:
         sys.exit('UNICORN_WS is not set: source unicorn.sh')
-    map_dir = os.path.join(workspace, 'maps', a.map)
+    map_dir = os.path.join(a.maps_root or os.path.join(workspace, 'maps'), a.map)
     raceline_dir = os.path.join(map_dir, 'raceline')
     raceline = os.path.join(raceline_dir, 'raceline.csv')
     line = read_line(raceline)

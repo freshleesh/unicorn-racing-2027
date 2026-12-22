@@ -15,7 +15,7 @@ ALL = [1, 2, 3, 4, 5]
 
 def setup(speed=6.0, half_width=0.8):
     tracks = lanes(half_width, speed)
-    return tracks, Planner(tracks, AvoidanceConfig(), TransitionConfig())
+    return tracks, Planner(tracks, AvoidanceConfig(), TransitionConfig(steering_use=0.95))
 
 
 def at_gap(gap, d=0.0, s=0.5):
@@ -58,7 +58,7 @@ def test_a_swerve_neither_brakes_nor_asks_for_more_than_the_steering_and_the_tyr
     window = _Window(tracks, line, 0.5, 0.0, planner.config, planner.transition)
     path = window.present(line.d)
     kappa = path.kappa[0, path.a <= passed].max()
-    assert kappa <= planner.config.swerve_kappa and 16.0 * kappa <= tracks.limits['a_y']
+    assert kappa <= planner.transition.sharp_kappa and 16.0 * kappa <= tracks.limits['a_y']
 
 
 def test_the_lane_with_the_least_sideways_movement_wins_and_must_stay_free():
@@ -178,5 +178,20 @@ def test_memory_moves_the_seen_surface_to_the_centre():
     assert memory.obstacles(0.0, (0.0, 0.0, 0.0))[0][0] == pytest.approx(2.12)
 
 
+def test_memory_keeps_the_radius_that_came_with_an_obstacle():
+    memory = ObstacleMemory(confirm=1)
+    memory.update([(2.0, 0.0, 0.3), (4.0, 0.0)], 0.0, (0.0, 0.0, 0.0))
+    assert [k[2] for k in memory.obstacles(0.0, (0.0, 0.0, 0.0))] == [0.3, 0.15]
+
+
 def test_first_below():
     assert first_below(np.array([[3.0, 0.1], [3.0, 3.0]]), np.array([1.0, 2.0]), 0.2).tolist() == [2.0, math.inf]
+
+
+def test_more_steering_use_passes_an_obstacle_that_is_closer_at_low_speed():
+    tracks, planner = setup()
+    assert plan(planner, tracks, [at_gap(0.5)], 1.0).stage == 'STOP'
+    planner.transition.steering_use = 1.2
+    assert plan(planner, tracks, [at_gap(0.5)], 1.0).stage in ('BRAKE', 'SWERVE')
+    # at speed the tyres are the limit, not the steering
+    assert plan(planner, tracks, [at_gap(1.0)], 4.0).stage == 'STOP'

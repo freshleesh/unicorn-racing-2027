@@ -18,7 +18,7 @@ from unicorn_lane_changer.avoidance import AvoidanceConfig, ObstacleMemory
 from unicorn_lane_changer.lane_set import LaneSet
 from unicorn_lane_changer.state_machine import LaneStateMachine
 from unicorn_lane_changer.transition import TransitionConfig
-from unicorn_mppi_msgs.msg import LaneState, ReferenceLine
+from unicorn_mppi_msgs.msg import LaneState, ObstacleCircles, ReferenceLine
 
 COLORS = [(1.0, 1.0, 1.0), (0.2, 0.5, 1.0), (1.0, 0.6, 0.1), (0.2, 0.9, 0.3), (1.0, 0.3, 0.3), (0.7, 0.4, 1.0)]
 
@@ -41,7 +41,7 @@ class LaneChanger(Node):
         self.machine = LaneStateMachine(self.lanes, config, p('arrive_error', 0.15), avoidance)
         self.config = {'transition': config, 'avoidance': avoidance}
         self.avoid = p('avoid', False)
-        self.memory = ObstacleMemory(p('obstacle_radius', 0.15), p('obstacle_confirm', 4), p('obstacle_forget', 0.3),
+        self.memory = ObstacleMemory(p('obstacle_radius', 0.15), p('obstacle_confirm', 2), p('obstacle_forget', 0.3),
                                      surface_offset=p('obstacle_surface_offset', 0.12))
         self.replan_period = p('replan_period', 0.06)
         self.planned = -math.inf
@@ -55,7 +55,10 @@ class LaneChanger(Node):
         self.active_pub = self.create_publisher(Marker, '/lane_changer/active', latched)
         self.maneuver_pub = self.create_publisher(String, '/lane_changer/maneuver', latched)
         topic = p('obstacle_topic', '/obstacles/poses')
-        if self.avoid:
+        circles = p('obstacle_circles_topic', '')       # with diameters, instead of the centres of obstacle_topic
+        if self.avoid and circles:
+            self.create_subscription(ObstacleCircles, circles, self.on_circles, 10)
+        elif self.avoid:
             self.create_subscription(PoseArray, topic, self.on_obstacles, qos_profile_sensor_data)
         self.create_subscription(Odometry, p('odom_topic', '/state_estimator/odom'), self.on_odom, 10)
         self.create_subscription(Int8, '/lane_changer/request', self.on_request, 10)
@@ -91,9 +94,14 @@ class LaneChanger(Node):
         return p.x, p.y, math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
     def on_obstacles(self, m):
-        if self.odom is None or m.header.frame_id not in ('', 'map'):
+        self.remember(m.header.frame_id, [(q.position.x, q.position.y) for q in m.poses])
+
+    def on_circles(self, m):
+        self.remember(m.header.frame_id, [(x, y, d / 2.0) for x, y, d in zip(m.x, m.y, m.diameter)])
+
+    def remember(self, frame, points):
+        if self.odom is None or frame not in ('', 'map'):
             return
-        points = [(q.position.x, q.position.y) for q in m.poses]
         self.memory.update(points, self.get_clock().now().nanoseconds * 1e-9, self.car())
 
     def avoid_obstacles(self):
