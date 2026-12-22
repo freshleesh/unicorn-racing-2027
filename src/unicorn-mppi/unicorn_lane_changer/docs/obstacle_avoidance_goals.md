@@ -20,7 +20,7 @@ When the present reference is blocked, the first stage that is possible is used:
 
 - B1. Every planned path is checked with the car's outline against all known obstacles, and against the walls.
 - B2. A lane is only chosen when it is free beyond the obstacle as well. Among free lanes the smallest sideways movement wins.
-- B3. `SWERVE` only when 1 and 2 fail and stopping is not possible in the room left, or stopping needs more room than swerving.
+- B3. `SWERVE` only when 1 and 2 fail and stopping is not possible in the room left, or stopping needs more room than swerving; at the last moment also without the usual margins.
 - B4. After `STOP` the car goes on by itself when a lane or the present line becomes free.
 - B5. The car goes back to the raceline by itself once its rear has passed the obstacle and the way back is free.
 - B6. The keyboard still works. A line that was chosen by hand is held, but an obstacle on it is avoided. A request for a blocked line is refused.
@@ -176,8 +176,23 @@ The lanes that shared out the way between the walls were made for the narrow sim
 
 All results above were measured with earlier lanes.
 
+## Slow down instead of stopping, turn at the last moment
+
+In a race the car should hardly ever stand. Without a normal way around it now brakes only to 2.5 m/s (`SLOW`) and keeps looking; when waiting would leave less room it turns within 1.1 of a_y, also if contact is expected. `STOP` is left for a track that is blocked everywhere and for less than 2 m/s.
+
+Simulated on the car computer with its ff controller, isolated from the car, scale 1.0, lanes of minimum curvature, one obstacle of 0.30 m at s 3.8, 9.5, 17.6 and 24.2, one to four runs per case. The tyres level off at 4.5 m/s^2; their front to rear balance is assumed, two variants. The simulation has no collision physics.
+
+| | Before | Now |
+|---|---|---|
+| Known 8 m ahead | 4 of 4 places avoided | 4 of 4 places avoided |
+| Known 2.5 m ahead, s 3.8, 9.5, 24.2 | avoided | avoided, except one of the runs at s 9.5 |
+| Known 2.5 m ahead, s 17.6 (bend exit), speed at contact | 2.2 to 2.4 m/s, then stands | 3.3 m/s, wall touched as well, drives on |
+
+At the bend exit the rear already slides 14 to 18 degrees in the simulation, so a turn finds no grip that is left. Turning only with 0.08 m of expected room and braking otherwise hit at 2.5 m/s there. The turn without that condition was chosen knowing this. With one tyre variant the car also crossed the wall mask by 0.025 m on the raceline, before and after the change.
+
 ## Still open
 
 - The simulated tyres held up to 8 m/s^2 in the swerves. The car's tyres level off near 4.5 m/s^2, so distances for `SWERVE` are not valid for the car until they are measured.
+- `SLOW` and the last-moment `SWERVE` have not been driven on the car.
 - After `STOP` the car stands too close to turn past the obstacle, and it does not reverse. It waits until the obstacle is gone.
 - Only A8 used the real detector on a real simulated obstacle; the other runs gave the positions directly.

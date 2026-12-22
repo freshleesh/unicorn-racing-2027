@@ -37,6 +37,7 @@ Limit the speed to what the car can stop from within the distance at which obsta
 | `GB_TRACK` | raceline | a lane is requested |
 | `TRANSITION` | blend from the present reference to the lane | the blend is over and the car is within `arrive_error` (0.15 m) of the lane: `LANE_n` |
 | `LANE_n` | lane n | another line is requested; otherwise it is held for any number of laps |
+| `SLOW` | the present line, braking to `avoidance.slow_speed` (2.5 m/s) | a line is free again |
 | `STOP` | the present line with speed 0 in front of the obstacle | a line is free again |
 | `RECOVERY` | blend back to the raceline | same condition: `GB_TRACK` |
 
@@ -52,7 +53,7 @@ A request for the present target, for an unknown line, or without fresh odometry
 | `/obstacles/poses` (`obstacle_topic`) | `geometry_msgs/PoseArray` | in: obstacle centres, frame `map` |
 | `obstacle_circles_topic` (off by default) | `unicorn_mppi_msgs/ObstacleCircles` | in, instead of `obstacle_topic`: centres and diameters, frame `map` |
 | `obstacle_cloud_topics` (off by default) | `sensor_msgs/PointCloud2` | in, instead of both: occupied points of an obstacle map, frame `map`, x and y as float32 |
-| `/lane_changer/maneuver` | `std_msgs/String` | out, latched: `GENTLE`, `BRAKE`, `SWERVE`, `STOP`, or empty |
+| `/lane_changer/maneuver` | `std_msgs/String` | out, latched: `GENTLE`, `BRAKE`, `SWERVE`, `SLOW`, `STOP`, or empty |
 | `/state_estimator/odom` (`odom_topic`) | `nav_msgs/Odometry` | in |
 | `/lane_changer/state` | `unicorn_mppi_msgs/LaneState` | out, 50 Hz |
 | `/lane_changer/reference` | `unicorn_mppi_msgs/ReferenceLine` | out, latched, only when the line changes |
@@ -103,7 +104,11 @@ When an obstacle blocks the present reference, the first stage that is possible 
 | `GENTLE` | the longest lane change (2.5 to 6 m) that clears the obstacle without extra braking, at 0.6 of a_y |
 | `BRAKE` | brakes on the present line, then turns within 1.5 to 6 m |
 | `SWERVE` | keeps its speed and turns at the limit of steering or tyres, then back the other way onto the lane; only when stopping is impossible or needs more room |
-| `STOP` | stands still 0.35 m in front of the obstacle (planned) and goes on when a line is free |
+| `SLOW` | brakes to 2.5 m/s on the present line and keeps looking for a lane change |
+| `STOP` | stands still 0.35 m in front of the obstacle (planned) and goes on when a line is free; only when no line has room for the car, or below `avoidance.stop_speed` (2 m/s) |
+
+When waiting any longer would leave less room, `SWERVE` is also used without its usual margins: the widest pass within 1.1 of a_y, **even if contact with the obstacle or a wall is expected**. If no turn is within that limit the car brakes (`SLOW`).
+After a contact above 2 m/s the speed command stays at 2.5 m/s, so be ready to cut the motor by hand.
 
 Every plan is checked with the car's outline against the obstacles and walls (`avoidance.py`). Once the obstacle is passed the car returns to the raceline, or to the lane that was requested last. A request for a blocked line is refused.
 

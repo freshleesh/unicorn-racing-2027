@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 from synthetic import lanes
 
-from unicorn_lane_changer.avoidance import (BRAKE, GENTLE, STOP, SWERVE, AvoidanceConfig, ObstacleMemory, Planner,
+from unicorn_lane_changer.geometry import curvature
+from unicorn_lane_changer.avoidance import (BRAKE, GENTLE, SLOW, STOP, SWERVE, AvoidanceConfig, ObstacleMemory, Planner,
                                             _Window, first_below)
 from unicorn_lane_changer.state_machine import GB_TRACK, RECOVERY, LaneStateMachine
 from unicorn_lane_changer.transition import S_CURVES, Reference, TransitionConfig
@@ -33,7 +34,7 @@ def outline_gap(planner, tracks, line, obstacles):
 
 
 @pytest.mark.parametrize('speed, gap, stage', [
-    (3.0, 5.0, GENTLE), (2.0, 1.2, BRAKE), (4.0, 1.9, SWERVE), (3.0, 0.8, STOP), (1.0, 0.5, STOP)])
+    (3.0, 5.0, GENTLE), (2.0, 1.2, BRAKE), (4.0, 1.9, SWERVE), (2.0, 0.5, STOP), (1.0, 0.5, STOP)])
 def test_the_first_possible_stage_is_used(speed, gap, stage):
     tracks, planner = setup()
     found = plan(planner, tracks, [at_gap(gap)], speed)
@@ -193,5 +194,56 @@ def test_more_steering_use_passes_an_obstacle_that_is_closer_at_low_speed():
     assert plan(planner, tracks, [at_gap(0.5)], 1.0).stage == 'STOP'
     planner.transition.steering_use = 1.2
     assert plan(planner, tracks, [at_gap(0.5)], 1.0).stage in ('BRAKE', 'SWERVE')
-    # at speed the tyres are the limit, not the steering
-    assert plan(planner, tracks, [at_gap(1.0)], 4.0).stage == 'STOP'
+    # at speed the tyres are the limit, not the steering: no turn is left, so it brakes
+    assert plan(planner, tracks, [at_gap(1.0)], 4.0).stage == SLOW
+
+
+def test_too_late_to_stop_it_turns_although_the_room_is_too_small():
+    tracks, planner = setup()
+    late = plan(planner, tracks, [at_gap(1.5)], 4.0)
+    assert late.stage == SWERVE and late.gap < planner.config.margin
+
+
+def test_without_a_lane_change_a_fast_car_slows_down_and_does_not_stop():
+    tracks, planner = setup()
+    planner.config.horizon = 8.0
+    planner.transition.grip_share = 0.3     # no planned change is allowed at this speed
+    planner.config.gentle_grip = planner.config.swerve_grip = 0.1
+    found = plan(planner, tracks, [at_gap(6.0)], 4.5)
+    assert found.stage == SLOW
+    ahead = tracks.base.ahead(0.5)
+    assert found.reference.v[ahead < 6.0].min() == pytest.approx(planner.config.slow_speed, abs=0.05)
+    # at the last moment it turns, without braking in the turn
+    found = plan(planner, tracks, [at_gap(1.9)], 4.5)
+    assert found.stage == SWERVE and found.reference.v[ahead < 1.8].min() > 4.3
+
+
+def test_the_last_way_out_is_kept_although_it_is_narrow():
+    m = machine()
+    m.planner.config.gentle_grip = m.planner.config.swerve_grip = m.config.grip_share = 0.1
+    obstacle = [(0.455 + RADIUS + 1.5, 0.0, RADIUS)]
+    m.set_obstacles(obstacle)
+    m.avoid(4.0)
+    assert m.maneuver == SWERVE
+    revision = m.revision
+    m.update(0.24, m.lanes.base.at(m.reference.d, 0.24))
+    m.set_obstacles(obstacle)
+    m.avoid(4.0)
+    assert m.revision == revision
+
+
+def test_a_track_that_is_blocked_everywhere_means_stop_from_afar():
+    tracks, planner = setup()
+    planner.config.horizon = 8.0
+    wall = [at_gap(6.0, d) for d in np.arange(-1.2, 1.21, 0.2)]
+    assert plan(planner, tracks, wall, 4.5).stage == STOP
+
+
+def test_the_last_way_out_does_not_ask_for_more_than_the_tyres_have():
+    tracks, planner = setup()
+    for gap in (1.0, 1.5, 1.9):
+        found = plan(planner, tracks, [at_gap(gap)], 4.0)
+        if found.stage == SWERVE:
+            line = np.abs(curvature(tracks.base.points(found.reference.d)))
+            turn = tracks.base.ahead(0.5) < found.reference.length
+            assert line[turn].max() * 4.0 ** 2 <= 1.25 * planner.config.last_grip * tracks.limits['a_y']
