@@ -126,7 +126,15 @@ The simulator does not reach N1 and N2 any more:
 | A7, real detector, two runs of 60 s | not run | **not met**: one short `STOP` in 120 s, no hard braking |
 | `STOP` on `map_1127_1959`, known 2.0 m ahead (computed) | 24 of 52 | about 18 of 52 |
 
-`racestack.launch.py` with the car's `unicorn_control` and a kinematic car (no tyres, not Gazebo) on `map_1215_1631`: obstacles on the raceline at s 10 and 25 (scale 0.5) and 30 (scale 0.3) avoided with 0.12 to 0.28 m, then back on the raceline. The obstacle adapter was not part of it. Not run on the real car.
+`racestack.launch.py` as the planner of ur-racestack, with the stack's own controllers, the obstacle adapter and a kinematic car (no tyres, not Gazebo) on `map_1215_1631`; obstacles known 6 m ahead. Not run on the real car.
+
+| Controller, top speed | One obstacle on the raceline | Track blocked |
+|---|---|---|
+| ff (Rust), 4.7 and 2.9 m/s | avoided, 0.23 and 0.27 m | stops 0.40 m in front |
+| ff (Python), 4.7 m/s | avoided, 0.12 m | not run |
+| L1 capped at 3.0 and 2.0 m/s | avoided, 0.26 and 0.17 m | stops 0.54 m in front |
+| ff (Rust), full raceline speed, 9.4 m/s | avoided, 0.03 m | **hit**: cannot stop within 6 m |
+| L1, full raceline speed, 9.3 and 6.8 m/s | **hit** | **hit** |
 
 ## Still open
 

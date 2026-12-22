@@ -3,8 +3,6 @@
 Parameters, topics and safety stops are those of unicorn_control/ff_controller.py. Until the first
 reference arrives, and in GB_TRACK, it drives the raceline file itself. A reference with speed 0 on it stops the car.
 """
-import math
-
 import numpy as np
 import rclpy
 from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -18,8 +16,6 @@ from unicorn_mppi_msgs.msg import ReferenceLine
 
 class ReferenceRaceline(Raceline):
     """The team's Raceline from arrays instead of a csv file."""
-
-    closed = True       # read by ur-racestack's version
 
     def __init__(self, x, y, speed):
         xy = np.column_stack([x, y]).astype(float)
@@ -51,10 +47,6 @@ class FFLaneNode(FFNode):
         except ValueError as error:
             self.get_logger().error(f"reference '{m.name}' rejected ({error}): keeping the last one")
             return
-        if hasattr(self, 'global_line'):
-            # ur-racestack's version picks its line every cycle: this is its slot for a local plan, which must not
-            # expire here because a reference is published only once
-            self.path = None if line is self.raceline else (math.inf, line)
         self.ctrl.line = line
         # the controller never commands less than this, so it would creep into the obstacle
         self.ctrl.v_min_cmd = 0.0 if line.v.min() <= 0.0 else self.v_min_cmd

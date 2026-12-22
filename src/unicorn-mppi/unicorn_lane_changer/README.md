@@ -24,8 +24,10 @@ ros2 run unicorn_lane_changer make_lanes map_1215_1631 --maps-root ~/racestack/u
 ros2 launch unicorn_lane_changer racestack.launch.py map:=map_1215_1631 maps_root:=/work/unicorn-rs/cars/nuc14/maps
 ```
 
-`racestack.launch.py` starts `unicorn_obstacle_adapter`, the lane changer and `ff_lane_controller`, which publishes `/vesc/high_level/ackermann_cmd` for the drive gate. It uses the stack's own Python `ff_controller` with its `ff_controller.yaml`, `/car_state/odom` and the Obstacle map module. Only one controller may run at a time.
-Without the Obstacle map module it follows the raceline and avoids nothing. `make_lanes` needs contourpy and matplotlib; the car image has neither, so lanes are made on a laptop and copied to the car.
+There the lane changer is a planner and nothing else: `racestack.launch.py` starts `unicorn_obstacle_adapter` and the lane changer, which publishes the present reference as a local path on `/behavior_strategy` (`ur_msgs/BehaviorStrategy`, 15 m from the car on, 50 Hz). Any controller that follows this topic drives it: the stack's `ff_controller` (Rust or Python) or L1. Only one planner may run at a time.
+The path has the speeds of the lanes. ff multiplies them with its own `speed_scale`, which the lane changer reads from `/ff/state`; for other controllers it plans with 1.0 (parameter `speed_scale`).
+Without the Obstacle map module it avoids nothing. If the planner stops, ff goes back to the raceline after 0.3 s and drives on without avoidance; L1 stops after 0.2 s.
+Limit the speed to what the car can stop from within the distance at which obstacles are seen: known 6 m ahead, 4.7 m/s was fine and 9 m/s was not. `make_lanes` needs contourpy and matplotlib; the car image has neither, so lanes are made on a laptop and copied to the car.
 
 ## States
 
@@ -52,6 +54,7 @@ A request for the present target, for an unknown line, or without fresh odometry
 | `/state_estimator/odom` (`odom_topic`) | `nav_msgs/Odometry` | in |
 | `/lane_changer/state` | `unicorn_mppi_msgs/LaneState` | out, 50 Hz |
 | `/lane_changer/reference` | `unicorn_mppi_msgs/ReferenceLine` | out, latched, only when the line changes |
+| `path_topic` (off by default) | `ur_msgs/BehaviorStrategy` | out, 50 Hz while odometry is fresh: the next `path_length` (15 m) of the reference |
 | `/lane_changer/lanes`, `/lane_changer/active` | markers | out, latched |
 
 `state_machine.py` has no ROS dependency; `request`, `update`, `set_obstacles` and `avoid` are its whole interface.

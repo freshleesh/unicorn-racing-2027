@@ -28,14 +28,14 @@ def write_corridor(path, base, columns):
 class LaneSet:
     """Everything the lane changer needs at run time. Line 0 is the global raceline, 1..N the lanes."""
 
-    def __init__(self, base, offsets, speeds, corridor, limits, field):
+    def __init__(self, base, offsets, speeds, corridor, limits, field, raceline_kappa=None):
         """`field(points)` is the distance to the nearest wall."""
         self.base = base
         self.d = np.asarray(offsets, float)
         self.v = np.asarray(speeds, float)
         self.lower, self.upper = corridor['lower'], corridor['upper']
         self.wall_left, self.wall_right = corridor['wall_left'], corridor['wall_right']
-        self.limits, self.field = limits, field
+        self.limits, self.field, self.raceline_kappa = limits, field, raceline_kappa
         self.count = len(self.d) - 1
         # The lanes have bends sharper than the limit for changes. Highest curvature of each line within 0.3 m,
         # because a blend of two lines has its bend between theirs.
@@ -67,7 +67,8 @@ class LaneSet:
             raise RuntimeError(f'{folder}: lane files do not match the raceline')
         return cls(base, [np.zeros(base.n)] + [t['d_m'] for t in lanes],
                    [line['vx_mps']] + [t['vx_mps'] for t in lanes], corridor, meta['limits'],
-                   DistanceField(walls['free'], float(walls['resolution']), walls['origin']))
+                   DistanceField(walls['free'], float(walls['resolution']), walls['origin']),
+                   line['kappa_radpm'])
 
     def nearest(self, s, d, previous=0, hysteresis=0.03):
         """Lane (1..N) closest to offset d at s; `previous` is kept until another is clearly closer."""

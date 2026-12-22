@@ -16,6 +16,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 
 from unicorn_lane_changer.avoidance import AvoidanceConfig, ObstacleMemory
 from unicorn_lane_changer.lane_set import LaneSet
+from unicorn_lane_changer.local_path import path_columns, stations_ahead
 from unicorn_lane_changer.state_machine import LaneStateMachine
 from unicorn_lane_changer.transition import TransitionConfig
 from unicorn_mppi_msgs.msg import LaneState, ObstacleCircles, ReferenceLine
@@ -34,7 +35,9 @@ class LaneChanger(Node):
         self.lanes = LaneSet.load(os.path.join(root, name, 'raceline'))
         self.odom_timeout = p('odom_timeout', 0.2)
         rate = p('rate', 50.0)
-        self.scale = p('speed_scale', 1.0)      # of the controller; ff reports its own, which can change live
+        # of the controller; ff reports its own, which can change live
+        self.scale = self.default_scale = p('speed_scale', 1.0)
+        self.scale_time = -math.inf
         defaults = TransitionConfig()
         config = TransitionConfig(**{k: p(f'transition.{k}', v) for k, v in vars(defaults).items()})
         avoidance = AvoidanceConfig(**{k: p(f'avoidance.{k}', v) for k, v in vars(AvoidanceConfig()).items()})
@@ -64,6 +67,15 @@ class LaneChanger(Node):
         self.create_subscription(Int8, '/lane_changer/request', self.on_request, 10)
         self.create_subscription(String, '/ff/state', self.on_ff_state, 10)
 
+        self.path_pub = None
+        path_topic = p('path_topic', '')        # for controllers that follow a planner's local path (ur-racestack)
+        self.path_length = p('path_length', 15.0)
+        if path_topic:
+            # only ur-racestack has these messages; everything else here has to run without them
+            from ur_msgs.msg import BehaviorStrategy, Wpnt
+            self.strategy, self.waypoint = BehaviorStrategy, Wpnt
+            self.path_pub = self.create_publisher(BehaviorStrategy, path_topic, 1)
+
         self.markers = self.lane_markers()
         self.publish_reference()
         self.publish_markers()
@@ -84,7 +96,7 @@ class LaneChanger(Node):
     def on_ff_state(self, m):
         scale = json.loads(m.data).get('speed_scale', self.scale)
         if 0.05 <= scale <= 1.0:
-            self.scale = scale
+            self.scale, self.scale_time = scale, time.monotonic()
 
     def on_odom(self, m):
         self.odom = m
@@ -161,6 +173,8 @@ class LaneChanger(Node):
 
     def tick(self):
         position = self.position()
+        if time.monotonic() - self.scale_time > 3.0:    # ff reports once a second; another controller runs now
+            self.scale = self.default_scale
         if position is not None and self.machine.update(*position):
             self.get_logger().info(f'-> {self.machine.state} (error {self.machine.error:+.2f} m)')
         if position is not None and self.avoid:
@@ -177,6 +191,16 @@ class LaneChanger(Node):
         if position is not None:
             m.s, m.d, m.error = float(position[0]), float(position[1]), float(self.machine.error)
         self.state_pub.publish(m)
+        if self.path_pub is not None and position is not None:
+            self.publish_path(position[0])
+
+    def publish_path(self, s):
+        m = self.strategy()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = 'map'
+        m.state = self.machine.state
+        m.local_wpnts = [self.waypoints[i] for i in stations_ahead(self.lanes.base, s, self.path_length)]
+        self.path_pub.publish(m)
 
     def publish_reference(self):
         machine, lanes = self.machine, self.lanes
@@ -190,6 +214,10 @@ class LaneChanger(Node):
         m.d_left = np.maximum(lanes.wall_left - d, 0.0).tolist()
         m.d_right = np.maximum(lanes.wall_right + d, 0.0).tolist()
         self.reference_pub.publish(m)
+        if self.path_pub is not None:
+            columns = {k: v.tolist() for k, v in path_columns(lanes, machine.reference).items()}
+            self.waypoints = [self.waypoint(id=i, **{k: v[i] for k, v in columns.items()})
+                              for i in range(lanes.base.n)]
         self.active = self.strip('active', 0, xy, (1.0, 1.0, 0.0), 0.05, 0.04)
         self.active_pub.publish(self.active)
         self.sent = machine.revision
