@@ -7,14 +7,15 @@ There is no obstacle logic yet: a request topic stands in for it, and a keyboard
 
 ```bash
 ros2 run unicorn_lane_changer make_lanes map_1127_1959          # once per map, and again after every raceline change
-ros2 launch unicorn_lane_changer lane_changer.launch.py map:=map_1127_1959 use_sim_time:=true
-ros2 launch unicorn_mppi mppi.launch.py map:=map_1127_1959 vehicle:=SIM use_sim_time:=true reference_topic:=/lane_changer/reference
+ros2 launch unicorn_lane_changer lane_ff.launch.py map:=map_1127_1959 use_sim_time:=true speed_scale:=0.4   # lane changer + team ff controller
 ros2 run unicorn_lane_changer lane_keyboard                     # in a terminal of its own
 ```
 
 Keys: `1`..`5` lane (1 = leftmost in driving direction), `r` back to the raceline, `q` quit.
-Without `reference_topic` MPPI drives the raceline as before. The team `ff_controller` does not read the reference.
-In RViz add `/lane_changer/lanes` (MarkerArray) and `/lane_changer/active` (Marker), both with durability Transient Local.
+`lane_ff.launch.py` runs the lane changer and `ff_lane_controller`: the team `ff_controller` node (`unicorn_control`, not modified, same `ff_controller.yaml`, node name and `/ff/*` topics) that follows `/lane_changer/reference`. `/ff/raceline` keeps showing the raceline.
+
+MPPI instead of ff, never both on `/drive`: `lane_changer.launch.py map:=...` and `ros2 launch unicorn_mppi mppi.launch.py map:=... vehicle:=SIM use_sim_time:=true reference_topic:=/lane_changer/reference`. Without `reference_topic` MPPI drives the raceline.
+`/lane_changer/lanes` (MarkerArray) and `/lane_changer/active` (Marker) are in `sim.rviz` and are repeated every second, so any RViz durability setting shows them.
 
 ## States
 
@@ -54,6 +55,6 @@ The spacing follows the track width. Where the track is narrow, or a bend needs 
 
 ## Transitions
 
-`d = target + (old - target + car offset)(1 - q(u))` with a quintic `q`, on the same normals as the lanes, so a blend of two lines in the corridor stays in the corridor.
+`d = target + (old - target)(1 - q(u)) + car offset (1 - q(u'))` with a quintic `q`, on the same normals as the lanes, so a blend of two lines in the corridor stays in the corridor. The car's distance to the old line fades out over `offset_length` (3 m) at most and is not clipped: clipping it at the corridor edge puts a kink into the line.
 The length is the shortest between `transition.min_length` and `transition.max_length` that keeps the curvature limit (`curvature_margin` above it) and loses at most `speed_loss` of the speed; if none does, the best trade using `length_cost`.
 The distance to an obstacle is not an input, so a blend can be longer than the room ahead.

@@ -14,6 +14,7 @@ class TransitionConfig:
     speed_loss: float = 0.1     # accepted share of speed lost to the extra curvature
     curvature_margin: float = 0.05  # share above the lanes' limit; lanes already sit on that limit in bends
     length_cost: float = 0.03   # [1/m] score per metre when no length keeps the speed
+    offset_length: float = 3.0  # [m] the car's distance to the old line fades out over this, or `length` if shorter
     behind: float = 1.0         # [m] the old line is kept this far behind the car
     rejoin: float = 4.0         # [m] and closed smoothly behind that, for a car that comes round again
 
@@ -47,11 +48,6 @@ def limit_speed(cap, kappa, ds, a_y, a_acc, a_dec):
     return v
 
 
-def _blend(lanes, share, old, target, offset):
-    d = target.d + share * (old.d - target.d + offset)
-    return np.clip(d, np.minimum(lanes.lower, old.d), np.maximum(lanes.upper, old.d))
-
-
 def plan(lanes, old, target_line, s, car_d, config):
     """Shortest transition from `old` (a Reference) at arc length s to lane set line `target_line` whose
     curvature is drivable and costs little speed; if there is none, the best trade of speed and length."""
@@ -61,15 +57,21 @@ def plan(lanes, old, target_line, s, car_d, config):
     ahead = base.ahead(s)
     back = base.length - ahead
     allowed = limits['kappa_max'] * (1.0 + config.curvature_margin)
+    closing = back <= config.behind + config.rejoin
+
+    def share(distance):
+        kept = 1.0 - smoothstep(ahead / distance)
+        kept[closing] = 1.0 - smoothstep((back[closing] - config.behind) / config.rejoin)
+        return kept
+
     best = None
     for length in np.arange(config.min_length, config.max_length + 1e-6, config.length_step):
-        share = 1.0 - smoothstep(ahead / length)
-        closing = back <= config.behind + config.rejoin
-        share[closing] = 1.0 - smoothstep((back[closing] - config.behind) / config.rejoin)
-        d = _blend(lanes, share, old, target, offset)
+        # Not clipped to the corridor: a mix of two lines inside it stays inside, and cutting off the
+        # car's own offset would put a kink into the line.
+        d = target.d + share(length) * (old.d - target.d) + share(min(length, config.offset_length)) * offset
         xy = base.points(d)
         kappa = curvature(xy)
-        wanted = share * old.v + (1.0 - share) * target.v
+        wanted = share(length) * old.v + (1.0 - share(length)) * target.v
         possible = np.sqrt(limits['a_y'] / np.maximum(np.abs(kappa), 1e-6))
         part = ahead <= length
         ratio = float(np.min(np.minimum(possible, wanted)[part] / wanted[part]))

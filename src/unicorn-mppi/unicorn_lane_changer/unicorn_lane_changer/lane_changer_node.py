@@ -43,8 +43,11 @@ class LaneChanger(Node):
         self.create_subscription(Odometry, p('odom_topic', '/state_estimator/odom'), self.on_odom, 10)
         self.create_subscription(Int8, '/lane_changer/request', self.on_request, 10)
 
-        self.lanes_pub.publish(self.lane_markers())
+        self.markers = self.lane_markers()
         self.publish_reference()
+        self.publish_markers()
+        # RViz subscribes volatile by default and would never see a marker published once
+        self.create_timer(1.0, self.publish_markers)
         self.create_timer(1.0 / rate, self.tick)
         self.get_logger().info(f'{name}: {self.lanes.count} lanes, raceline {self.lanes.base.length:.1f} m')
 
@@ -117,8 +120,13 @@ class LaneChanger(Node):
         m.d_left = np.maximum(lanes.wall_left - d, 0.0).tolist()
         m.d_right = np.maximum(lanes.wall_right + d, 0.0).tolist()
         self.reference_pub.publish(m)
-        self.active_pub.publish(self.strip('active', 0, xy, (1.0, 1.0, 0.0), 0.05, 0.04))
+        self.active = self.strip('active', 0, xy, (1.0, 1.0, 0.0), 0.05, 0.04)
+        self.active_pub.publish(self.active)
         self.sent = machine.revision
+
+    def publish_markers(self):
+        self.lanes_pub.publish(self.markers)
+        self.active_pub.publish(self.active)
 
     def strip(self, namespace, number, xy, color, width, z):
         m = Marker()

@@ -90,5 +90,17 @@ def test_transition_is_smooth_and_inside_the_corridor(start, source, target):
     assert (v ** 2 * np.abs(kappa) <= 4.0 + 1e-6).all()
 
 
+@pytest.mark.parametrize('offset', [-0.1, 0.1])
+@pytest.mark.parametrize('source, target', [(1, 5), (5, 1), (5, 0)])
+def test_transition_has_no_kink_when_the_car_is_off_its_line(offset, source, target):
+    track = lanes()
+    for start in np.arange(0.0, track.base.length, 2.0):
+        car = track.base.at(track.d[source], start) + offset
+        new = plan(track, Reference(track.d[source], track.v[source]), target, start, car, TransitionConfig())
+        assert abs(track.base.at(new.d, start) - car) < 0.02
+        kappa = curvature(track.base.points(new.d))[track.base.ahead(start) < new.length]
+        assert np.abs(kappa).max() <= 0.9 * 1.15
+
+
 def test_keys():
     assert [request_of(k) for k in '15rRx0'] == [1, 5, 0, 0, None, None]

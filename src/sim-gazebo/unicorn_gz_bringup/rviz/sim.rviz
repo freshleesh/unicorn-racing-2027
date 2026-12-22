@@ -279,6 +279,28 @@ Visualization Manager:
     Value: false
   - Class: rviz_default_plugins/MarkerArray
     Enabled: true
+    Name: Lanes /lane_changer/lanes
+    Namespaces: {}
+    Topic:
+      Depth: 5
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /lane_changer/lanes
+    Value: true
+  - Class: rviz_default_plugins/Marker
+    Enabled: true
+    Name: Active reference /lane_changer/active
+    Namespaces: {}
+    Topic:
+      Depth: 5
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /lane_changer/active
+    Value: true
+  - Class: rviz_default_plugins/MarkerArray
+    Enabled: true
     Name: Sim obstacles /sim/obstacles/markers
     Namespaces: {}
     Topic:

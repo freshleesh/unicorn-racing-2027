@@ -9,7 +9,7 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
-        ('share/' + package_name + '/launch', ['launch/lane_changer.launch.py']),
+        ('share/' + package_name + '/launch', ['launch/lane_changer.launch.py', 'launch/lane_ff.launch.py']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -20,6 +20,7 @@ setup(
     entry_points={'console_scripts': [
         'make_lanes = unicorn_lane_changer.make_lanes:main',
         'lane_changer = unicorn_lane_changer.lane_changer_node:main',
+        'ff_lane_controller = unicorn_lane_changer.ff_lane_node:main',
         'lane_keyboard = unicorn_lane_changer.lane_keyboard:main',
     ]},
 )
