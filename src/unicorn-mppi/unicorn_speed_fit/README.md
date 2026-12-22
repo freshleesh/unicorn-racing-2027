@@ -26,12 +26,13 @@ Until a limit is learned, the value of the map is used.
 
 | Consumer | What |
 |---|---|
-| `ff_controller` (ur-racestack) | speeds of the raceline |
+| Python `ff_controller` (ur-racestack, branch `speed-fit`) | speeds of the raceline |
 | `lane_changer` | speeds of the raceline and the lanes, and the limits used for lane changes and avoidance; waits for the end of a manoeuvre |
 
 New speeds start at the car's position and differ from the old ones by at most 1 m/s^2 of extra acceleration.
 **Stopping the node, or a crash, keeps the last speeds.** Started again it goes on from them. Only a reset (car standing) or a restart of the consumer brings the map's speeds back.
 The A* planner's paths are not changed.
+The Rust `ff` on the car does not read the profiles: it follows them only through the local path of the lane changer.
 
 ## Topics
 

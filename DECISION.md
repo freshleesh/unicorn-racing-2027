@@ -11,7 +11,7 @@
 | 3 | 추정할 값 | A: a_y, a_acc, a_dec를 따로 | 같음 |
 | 4 | 위치별 차이 | A: 트랙 전체에 한 값 | 같음 |
 | 5 | 반영 방식 | A: 앞쪽 구간부터 매끄럽게 | 같음. 차 위치에서 시작해 추가 가속도 1 m/s^2 이내로 새 속도에 도달 |
-| 6 | 적용 방법 | 독립 노드가 raceline과 모든 lane의 새 프로파일을 계산. ff는 raceline에, lane changer는 lane과 한계값에 적용. 회피/차선 변경 중에는 끝난 뒤 적용. ur-pit Tools에서 켜고 끔. speed_scale은 건드리지 않음 | 같음. 단 ff 수정과 ur-pit 등록은 노트북의 `ur-racestack` 로컬 브랜치 `speed-fit`에만 있음(차에 접속하지 못해 차의 코드와 대조하지 못함) |
+| 6 | 적용 방법 | 독립 노드가 raceline과 모든 lane의 새 프로파일을 계산. ff는 raceline에, lane changer는 lane과 한계값에 적용. 회피/차선 변경 중에는 끝난 뒤 적용. ur-pit Tools에서 켜고 끔. speed_scale은 건드리지 않음 | 같음. 단 ff 수정과 ur-pit 등록은 노트북의 `ur-racestack` 로컬 브랜치 `speed-fit`에만 있음(차에 접속하지 못해 차의 코드와 대조하지 못함). **ff 수정은 Python 판뿐이고, 차의 Rust `ff`에는 없음.** Rust `ff`는 lane changer와 함께 켤 때만 새 속도를 따름 |
 | 7 | 한계를 다시 올리기 | A: 추정값보다 약 3% 높은 가속도로 계산 | **추가됨.** 프로파일 3%에 더해, 추정값의 95% 이상을 포화 없이 내면 추정값도 3% 올림. 3%만으로는 a_acc가 낮은 값에 굳었음 |
 | 8 | 끄거나 죽을 때 | 두 경우 모두 마지막 프로파일 유지 | 같음 |
 | 9 | 초기값 | B: 현재 맵의 설정값(speed_profile.yaml) | 같음. 단 speed_profile.yaml로 계산한 속도가 맵 파일보다 0.1 m/s 넘게 빠르면 시작을 거부 |
