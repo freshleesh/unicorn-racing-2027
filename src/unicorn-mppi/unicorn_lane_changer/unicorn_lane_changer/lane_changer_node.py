@@ -1,0 +1,169 @@
+"""Lane changer node: car position and line requests in, state and the reference line for the controller out."""
+import math
+import os
+
+import numpy as np
+import rclpy
+from geometry_msgs.msg import Point
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import Int8
+from visualization_msgs.msg import Marker, MarkerArray
+
+from unicorn_lane_changer.lane_set import LaneSet
+from unicorn_lane_changer.state_machine import LaneStateMachine
+from unicorn_lane_changer.transition import TransitionConfig
+from unicorn_mppi_msgs.msg import LaneState, ReferenceLine
+
+COLORS = [(1.0, 1.0, 1.0), (0.2, 0.5, 1.0), (1.0, 0.6, 0.1), (0.2, 0.9, 0.3), (1.0, 0.3, 0.3), (0.7, 0.4, 1.0)]
+
+
+class LaneChanger(Node):
+    def __init__(self):
+        super().__init__('lane_changer')
+        p = lambda name, value: self.declare_parameter(name, value).value  # noqa: E731
+        name = p('map', '')
+        root = p('maps_root', '') or os.path.join(os.environ.get('UNICORN_WS', ''), 'maps')
+        if not name:
+            raise RuntimeError('set the map parameter')
+        self.lanes = LaneSet.load(os.path.join(root, name, 'raceline'))
+        self.odom_timeout = p('odom_timeout', 0.2)
+        rate = p('rate', 50.0)
+        defaults = TransitionConfig()
+        config = TransitionConfig(**{k: p(f'transition.{k}', v) for k, v in vars(defaults).items()})
+        self.machine = LaneStateMachine(self.lanes, config, p('arrive_error', 0.15))
+        self.odom, self.index, self.sent = None, None, 0
+
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.reference_pub = self.create_publisher(ReferenceLine, '/lane_changer/reference', latched)
+        self.state_pub = self.create_publisher(LaneState, '/lane_changer/state', 10)
+        self.lanes_pub = self.create_publisher(MarkerArray, '/lane_changer/lanes', latched)
+        self.active_pub = self.create_publisher(Marker, '/lane_changer/active', latched)
+        self.create_subscription(Odometry, p('odom_topic', '/state_estimator/odom'), self.on_odom, 10)
+        self.create_subscription(Int8, '/lane_changer/request', self.on_request, 10)
+
+        self.lanes_pub.publish(self.lane_markers())
+        self.publish_reference()
+        self.create_timer(1.0 / rate, self.tick)
+        self.get_logger().info(f'{name}: {self.lanes.count} lanes, raceline {self.lanes.base.length:.1f} m')
+
+    def on_odom(self, m):
+        self.odom = m
+
+    def position(self):
+        """(s, d) of the car, or None without fresh odometry."""
+        if self.odom is None:
+            return None
+        stamp = self.odom.header.stamp
+        age = self.get_clock().now().nanoseconds * 1e-9 - (stamp.sec + 1e-9 * stamp.nanosec)
+        if abs(age) > self.odom_timeout:
+            return None
+        x, y = self.odom.pose.pose.position.x, self.odom.pose.pose.position.y
+        if not math.isfinite(x + y):
+            return None
+        base = self.lanes.base
+        if self.index is not None:
+            s, d, index = base.project(x, y, self.index)
+            foot = base.xy[index] + d * base.normal[index]
+            if (math.hypot(x - foot[0], y - foot[1]) < 0.5
+                    and self.lanes.lower[index] - 0.5 < d < self.lanes.upper[index] + 0.5):
+                self.index = index
+                return s, d
+        s, d, self.index = base.project(x, y, d_min=self.lanes.lower, d_max=self.lanes.upper)
+        return s, d
+
+    def on_request(self, m):
+        position = self.position()
+        if position is None:
+            self.get_logger().warning(f'request {m.data} ignored: no fresh odometry')
+            return
+        if self.machine.update(*position):
+            self.get_logger().info(f'-> {self.machine.state}')
+        before = self.machine.state
+        accepted, reason = self.machine.request(int(m.data))
+        if accepted:
+            self.get_logger().info(f'{before} -> {reason} (target {m.data})')
+            self.publish_reference()
+        else:
+            self.get_logger().warning(f'request {m.data} ignored: {reason}')
+
+    def tick(self):
+        position = self.position()
+        if position is not None and self.machine.update(*position):
+            self.get_logger().info(f'-> {self.machine.state} (error {self.machine.error:+.2f} m)')
+        if self.machine.revision != self.sent:
+            self.publish_reference()
+        m = LaneState()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = 'map'
+        m.state = self.machine.state
+        m.position_valid = position is not None
+        m.current_lane = self.machine.current_lane
+        m.target_line = self.machine.target
+        if position is not None:
+            m.s, m.d, m.error = float(position[0]), float(position[1]), float(self.machine.error)
+        self.state_pub.publish(m)
+
+    def publish_reference(self):
+        machine, lanes = self.machine, self.lanes
+        d, xy = machine.reference.d, lanes.base.points(machine.reference.d)
+        m = ReferenceLine()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = 'map'
+        m.name = machine.state
+        m.x, m.y = xy[:, 0].tolist(), xy[:, 1].tolist()
+        m.speed = machine.reference.v.tolist()
+        m.d_left = np.maximum(lanes.wall_left - d, 0.0).tolist()
+        m.d_right = np.maximum(lanes.wall_right + d, 0.0).tolist()
+        self.reference_pub.publish(m)
+        self.active_pub.publish(self.strip('active', 0, xy, (1.0, 1.0, 0.0), 0.05, 0.04))
+        self.sent = machine.revision
+
+    def strip(self, namespace, number, xy, color, width, z):
+        m = Marker()
+        m.header.frame_id = 'map'
+        m.ns, m.id, m.type = namespace, number, Marker.LINE_STRIP
+        m.pose.orientation.w = 1.0
+        m.scale.x = width
+        m.color.r, m.color.g, m.color.b = color
+        m.color.a = 0.9
+        m.points = [Point(x=float(x), y=float(y), z=z) for x, y in np.vstack([xy, xy[:1]])]
+        return m
+
+    def lane_markers(self):
+        base, out = self.lanes.base, MarkerArray()
+        for i in range(self.lanes.count + 1):
+            color = COLORS[i % len(COLORS)]
+            xy = base.points(self.lanes.d[i])
+            out.markers.append(self.strip('lanes', i, xy, color, 0.02, 0.02))
+            if i:
+                label = Marker()
+                label.header.frame_id = 'map'
+                label.ns, label.id, label.type = 'lane_labels', i, Marker.TEXT_VIEW_FACING
+                label.pose.orientation.w = 1.0
+                # where the lanes are widest apart the numbers do not overlap
+                k = int(np.argmax(self.lanes.upper - self.lanes.lower))
+                label.pose.position.x, label.pose.position.y = float(xy[k, 0]), float(xy[k, 1])
+                label.pose.position.z = 0.1
+                label.scale.z = 0.15
+                label.color.r, label.color.g, label.color.b = color
+                label.color.a = 1.0
+                label.text = str(i)
+                out.markers.append(label)
+        return out
+
+
+def main():
+    rclpy.init()
+    node = LaneChanger()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        pass
+    finally:
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

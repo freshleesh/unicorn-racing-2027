@@ -11,7 +11,8 @@ Everything here builds and runs without Gazebo. The simulator lives in `src/sim-
 | `vehicle_dynamics` | Header-only model (tyres, actuators, vehicle files reader `files.hpp`). |
 | `unicorn_mppi_core` | MPPI optimizer, critics, track, latency compensation (parts derived from Nav2, see `THIRD_PARTY.md`). |
 | `unicorn_mppi` | ROS node `mppi_node`; `mppi.launch.py` (publishes `/drive`) and `racestack.launch.py` (ur-racestack). |
-| `unicorn_mppi_msgs` | `MppiDiagnostics`, `GtState`, `ObstacleCircles`. |
+| `unicorn_mppi_msgs` | `MppiDiagnostics`, `GtState`, `ObstacleCircles`, `ReferenceLine`, `LaneState`. |
+| `unicorn_lane_changer` | Parallel lanes around the raceline (offline IQP) and the state machine that changes between them; keyboard input for now. |
 | `unicorn_obstacle_adapter` | racestack's obstacle map to `ObstacleCircles`; empty without `ur_msgs`. |
 | `unicorn_state_estimation` | EKF fusing IMU, wheel speed, commands and delayed localization poses; `/state_estimator/odom`. |
 | `unicorn_friction_estimation` | Online grip and cornering scales, `/friction_estimator/scales`. |
@@ -32,6 +33,8 @@ Everything here builds and runs without Gazebo. The simulator lives in `src/sim-
 | `/friction_estimator/scales` | `std_msgs/Float32MultiArray` | `friction_estimator` | MPPI |
 | `/obstacles/poses` | `geometry_msgs/PoseArray` | team `obstacle_node` | MPPI |
 | `/mppi/diagnostics`, `/mppi/optimal_path`, `/mppi/markers`, `/mppi/candidates` | see `unicorn_mppi` | MPPI | RViz, recorders |
+| `/lane_changer/request` | `std_msgs/Int8` | `lane_keyboard` (later the obstacle decision) | `lane_changer` |
+| `/lane_changer/reference` | `unicorn_mppi_msgs/ReferenceLine` | `lane_changer` | MPPI, only with `reference_topic` set |
 | `/mppi/reset`, `/state_estimator/reset`, `/friction_estimator/reset` | `std_msgs/Empty` | anyone | the node named in the topic |
 | `/cmd_gate/mode` | `std_msgs/String` (transient local) | RViz panel | `cmd_gate`; MPPI restarts its sequence on `auto` |
 
