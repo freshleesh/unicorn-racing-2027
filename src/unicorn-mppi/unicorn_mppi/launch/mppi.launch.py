@@ -29,6 +29,8 @@ def _nodes(context):
         'odom_topic': odom, 'obstacle_topic': arg('obstacle_topic'),
         'use_obstacles': flag('use_obstacles'), 'use_dynamics_estimate': friction,
         'publish_candidates': flag('candidates'), 'use_sim_time': sim_time}
+    if arg('reference_topic'):
+        params['reference_topic'] = arg('reference_topic')
     if arg('maps_root'):
         params['raceline_file'] = os.path.join(arg('maps_root'), arg('map'), 'raceline', 'raceline.csv')
     if arg('speed_max'):
@@ -68,6 +70,8 @@ def generate_launch_description():
         DeclareLaunchArgument('state_source', default_value='estimate', description='estimate | truth (simulator only)'),
         DeclareLaunchArgument('use_obstacles', default_value='true'),
         DeclareLaunchArgument('obstacle_topic', default_value='/obstacles/poses'),
+        DeclareLaunchArgument('reference_topic', default_value='',
+                              description='ReferenceLine topic that replaces the raceline while driving (/lane_changer/reference); empty: raceline only'),
         DeclareLaunchArgument('friction', default_value='false', description='run the friction estimator and let MPPI use it'),
         DeclareLaunchArgument('candidates', default_value='false', description='publish /mppi/candidates'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),

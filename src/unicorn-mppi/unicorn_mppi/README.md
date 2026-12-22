@@ -17,6 +17,7 @@ ros2 launch unicorn_mppi mppi.launch.py map:=map_1127_1959 vehicle:=CAR speed_sc
 | `maps_root` | `$UNICORN_WS/maps` | Folder of map folders. |
 | `speed_max` | empty (params file) | [m/s] Upper limit of the planned speed command. |
 | `overrides` | empty | Params file applied on top, for every node started here. |
+| `reference_topic` | empty | `ReferenceLine` topic that replaces the raceline while driving (`/lane_changer/reference`, see `unicorn_lane_changer`); an invalid line is rejected and the last one kept. |
 | `friction` | false | Also run the friction estimator and use its scales. |
 | `candidates` | false | Publish about 50 sampled trajectories on `/mppi/candidates` at most 10 Hz, colored by weight; the braking and fallback candidates are marked. |
 | `use_sim_time` | false | |

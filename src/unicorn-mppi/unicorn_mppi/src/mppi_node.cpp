@@ -26,6 +26,7 @@
 #include "unicorn_mppi_core/prediction.hpp"
 #include "unicorn_mppi_msgs/msg/mppi_diagnostics.hpp"
 #include "unicorn_mppi_msgs/msg/obstacle_circles.hpp"
+#include "unicorn_mppi_msgs/msg/reference_line.hpp"
 #include "vehicle_dynamics/files.hpp"
 
 namespace unicorn_mppi_ros
@@ -75,6 +76,7 @@ public:
     const auto dynamics = topic("dynamics_topic", "/friction_estimator/scales");
     const auto command = topic("command_topic", "/drive");
     const auto reset = topic("reset_topic", "/mppi/reset");
+    const auto reference = topic("reference_topic", "");
 
     command_pub_ = create_publisher<ackermann_msgs::msg::AckermannDriveStamped>(command, 10);
     diagnostics_pub_ = create_publisher<Diagnostics>("/mppi/diagnostics", 10);
@@ -100,6 +102,11 @@ public:
       });
     reset_sub_ = create_subscription<std_msgs::msg::Empty>(
       reset, 10, [this](std_msgs::msg::Empty::ConstSharedPtr) {resetDriver();});
+    if (!reference.empty()) {
+      reference_sub_ = create_subscription<unicorn_mppi_msgs::msg::ReferenceLine>(
+        reference, rclcpp::QoS(1).reliable().transient_local(),
+        [this](unicorn_mppi_msgs::msg::ReferenceLine::ConstSharedPtr m) {onReference(*m);});
+    }
     mode_sub_ = create_subscription<std_msgs::msg::String>(
       "/cmd_gate/mode", rclcpp::QoS(1).reliable().transient_local(),
       [this](std_msgs::msg::String::ConstSharedPtr m) {
@@ -161,6 +168,28 @@ private:
     RCLCPP_INFO(
       get_logger(), "raceline %s: %zu points, %.2f m", file.c_str(), line_.size(),
       track_->length());
+  }
+
+  /// The plan and the obstacle filter are kept: they live in the map frame, not on the line.
+  void onReference(const unicorn_mppi_msgs::msg::ReferenceLine & m)
+  {
+    const size_t n = m.x.size();
+    bool valid = n >= 4 && m.y.size() == n && m.speed.size() == n && m.d_left.size() == n &&
+      m.d_right.size() == n;
+    std::vector<um::Waypoint> line;
+    for (size_t i = 0; valid && i < n; ++i) {
+      valid = std::isfinite(m.x[i] + m.y[i] + m.speed[i] + m.d_left[i] + m.d_right[i]) &&
+        m.speed[i] >= 0.0f;
+      line.push_back({m.x[i], m.y[i], m.d_left[i], m.d_right[i], m.speed[i]});
+    }
+    if (!valid) {
+      RCLCPP_ERROR(get_logger(), "reference line '%s' rejected: keeping the last one", m.name.c_str());
+      return;
+    }
+    line_ = std::move(line);
+    track_ = std::make_shared<um::Track>(line_);
+    driver_->setTrack(track_);
+    RCLCPP_INFO(get_logger(), "reference line '%s': %.2f m", m.name.c_str(), track_->length());
   }
 
   void declareCoreParameters()
@@ -593,6 +622,7 @@ private:
   rclcpp::Subscription<std_msgs::msg::Float32MultiArray>::SharedPtr dynamics_sub_;
   rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr reset_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr mode_sub_;
+  rclcpp::Subscription<unicorn_mppi_msgs::msg::ReferenceLine>::SharedPtr reference_sub_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr parameter_callback_;
   rclcpp::TimerBase::SharedPtr timer_;
 };

@@ -9,6 +9,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   msg/MppiDiagnostics.msg
   msg/GtState.msg
   msg/ObstacleCircles.msg
+  msg/ReferenceLine.msg
+  msg/LaneState.msg
   DEPENDENCIES std_msgs)
 
 ament_export_dependencies(rosidl_default_runtime)
