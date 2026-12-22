@@ -1,4 +1,4 @@
-"""Ways around static obstacles: GENTLE, BRAKE, SWERVE, then SLOW or STOP. No ROS.
+"""Ways around static obstacles: GENTLE, BRAKE, SWERVE to another line, FREE beside the lines, SLOW. No ROS.
 
 Many lane changes are checked at once on the stations ahead of the car; only the chosen one becomes
 a closed reference line.
@@ -8,10 +8,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from unicorn_lane_changer.geometry import curvature, steps
+from unicorn_lane_changer.free_path import FreeSpace, join, offsets, outline, search
+from unicorn_lane_changer.geometry import curvature, steps, wrap_angle
 from unicorn_lane_changer.transition import S_CURVES, Reference, blend_line, limit_speed, smoothstep
 
-GENTLE, BRAKE, SWERVE, SLOW, STOP = 'GENTLE', 'BRAKE', 'SWERVE', 'SLOW', 'STOP'
+GENTLE, BRAKE, SWERVE, FREE, SLOW = 'GENTLE', 'BRAKE', 'SWERVE', 'FREE', 'SLOW'
 
 
 @dataclass
@@ -37,13 +38,14 @@ class AvoidanceConfig:
     swerve_min_speed: float = 0.5       # [m/s]
     swerve_grip: float = 0.9    # share of the a_y of the raceline
     stop_grip: float = 0.9      # share of its a_dec
-    stop_gap: float = 0.35      # [m] bumper to obstacle at rest
-    min_stop_gap: float = 0.2   # [m] stopping counts as possible down to this
+    min_stop_gap: float = 0.2   # [m] bumper to obstacle at which stopping counts as possible
     urgent: float = 0.4         # [m] room left before the last braking point at which swerving is considered
-    stop_speed: float = 2.0     # [m/s] slower than this stopping takes less room than the hardest turn
     slow_speed: float = 2.5     # [m/s] a car without a way around brakes to this while it looks for one
-    last_grip: float = 1.1      # share of the a_y of the raceline taken as the tyres' limit in the last way out
-    last_gap: float = 0.08      # [m] the last way out can wait while it still passes with this much
+    free_grip: float = 0.7      # share of a_y and of a_dec beside the lines: it brakes and turns at once
+    last_grip: float = 1.1      # share of a_y taken as the tyres' limit when it is too late to brake
+    free_time: float = 0.1      # [s] that finding a way beside the lines takes; the car drives on meanwhile
+    free_margin: float = 0.08   # [m] room beside the lines that is taken without looking on for a lane change
+    free_join: float = 2.5      # [m] from the free way back onto a line
 
 
 @dataclass
@@ -51,8 +53,8 @@ class Plan:
     stage: str
     target: int
     reference: Reference
-    gap: float = math.inf       # [m] expected on the last way out; may be less than any margin
-    station: int = -1           # where SLOW and STOP have reached their speed
+    gap: float = math.inf       # [m] expected on a FREE way; negative = contact
+    station: int = -1           # where SLOW has reached its speed
 
 
 class _Window:
@@ -100,8 +102,7 @@ class _Lines:
         base, low, high = self.window.lanes.base, self.d.min(axis=0), self.d.max(axis=0)
         xy, normal = base.xy[self.index], base.normal[self.index]
         # farther away than any distance the planner asks for it stays inf
-        reach = math.hypot(c.front, c.half_width) + 0.05 + max(c.margin, c.brake_margin, c.roomy_margin, c.keep_margin,
-                                                               c.stop_gap)
+        reach = math.hypot(c.front, c.half_width) + 0.05 + max(c.margin, c.brake_margin, c.roomy_margin, c.keep_margin)
         for ox, oy, radius in obstacles:
             rel = np.array([ox, oy]) - xy
             foot = np.clip((rel * normal).sum(axis=1), low, high)
@@ -185,8 +186,9 @@ class Planner:
         a_dec = self.config.stop_grip * self.lanes.limits['a_dec']
         return speed * self.transition.lead_time + speed ** 2 / (2.0 * a_dec) + self.config.min_stop_gap
 
-    def plan(self, obstacles, old, targets, s, car_d, speed, scale=1.0):
-        """The first stage that is possible. `old` is what the car drives now and has to be blocked."""
+    def plan(self, obstacles, old, targets, s, car_d, speed, scale=1.0, yaw=None):
+        """The first stage that is possible. `old` is what the car drives now and has to be blocked.
+        Without `yaw` the car points along `old`."""
         c, limits = self.config, self.lanes.limits
         window = _Window(self.lanes, old, s, car_d, c, self.transition)
         blocked = window.present(old.d)
@@ -196,6 +198,17 @@ class Planner:
         room = first if math.isinf(room) else room
         targets, lead = np.asarray(targets), speed * self.transition.lead_time
         old_kappa = np.abs(curvature(self.lanes.base.points(old.d)))
+        need = self.stop_room(speed)
+        early = room > need + 0.1 * speed
+
+        def beside_lines():
+            free = self.free_way(obstacles, old, targets, s, car_d, speed, scale, yaw, first)
+            if free and (free.gap >= c.free_margin or not early or speed <= c.slow_speed):
+                return free
+            return self.slow_line(obstacles, old, s, car_d, scale)
+
+        if not self.passable(obstacles, targets, window, first):
+            return beside_lines()
         make = lambda *a, **k: blend_line(self.lanes, old, *a, s, car_d, self.transition, scale, **k)  # noqa: E731
 
         def choose(starts, lengths, shape, a_y, allowed, wall, enough, margin=c.margin):
@@ -253,7 +266,6 @@ class Planner:
             if found:
                 return Plan(BRAKE, found[0][0], make(*found[0][:3], shape=shape))
 
-        need = self.stop_room(speed)
         if room < need + c.urgent and speed > c.swerve_min_speed:
             lengths = np.arange(c.swerve_min_length, c.swerve_max_length + 1e-6, 0.2)
 
@@ -269,78 +281,117 @@ class Planner:
             # stopping is possible: swerve only if it would still work with less room than stopping needs
             if now and (room < need or swerve(lead + max(room - need, 0.0) + 0.05)):
                 return Plan(SWERVE, now[0], make(*now[:3], shape=now[5], grip_share=c.swerve_grip, hold=speed))
-        if speed > c.stop_speed and self.passable(obstacles, targets, window, first):
-            later = lead + 0.1 * speed + 0.05       # [m] where a turn planned next time would start
-            now, then = (self.last_way_out(obstacles, targets, window, blocked, first, speed, start)
-                         for start in (lead, later))
-            wait = then and (now is None or then[0] >= min(now[0], c.last_gap))
-            # with contact expected either way, turn only when it is too late to stop
-            if now and not wait and (now[0] >= 0.0 or room < need):
-                gap, target, length, shape, grip = now
-                return Plan(SWERVE, target, make(target, lead, length, shape=shape, grip_share=grip, hold=speed), gap)
-            if wait or speed > 1.05 * c.slow_speed:
-                return self.brake_line(SLOW, obstacles, old, s, car_d, scale)
-        return self.brake_line(STOP, obstacles, old, s, car_d, scale)
+        if early and speed > c.slow_speed:
+            return self.slow_line(obstacles, old, s, car_d, scale)
+        return beside_lines()
 
     def passable(self, obstacles, targets, window, first):
         """Is there a line on which the car fits past the obstacle at all?"""
         lines = _Lines(window, self.lanes.d[np.ix_(targets, window.index)])
         beside = (lines.a > first - 0.5) & (lines.a < first + self.config.front + 0.5)
-        return bool((lines.clearance(obstacles)[:, beside] > 0.0).all(axis=1).any())
+        return bool((lines.clearance(obstacles)[:, beside] > self.config.keep_margin).all(axis=1).any())
 
-    def last_way_out(self, obstacles, targets, window, blocked, first, speed, start):
-        """(expected gap, target, length, shape, grip share) of the widest pass at full speed, whatever the margins.
-        A turn that asks for more than steering and tyres have gets the car aside by that much less."""
-        c, a_y = self.config, self.lanes.limits['a_y']
-        limit = min(self.transition.sharp_kappa, c.last_grip * a_y / speed ** 2)
-        behind = first + c.front + 1.0
-        found = []
-        for shape in S_CURVES:
-            t, n = (g.ravel() for g in np.meshgrid(targets, np.arange(c.swerve_min_length, c.swerve_max_length, 0.3)))
-            begun = start + 0.25 * n < first + c.front
-            t, n = t[begun], n[begun]
-            if not len(t):
-                continue
-            lines = window.lines(t, np.full(len(t), start), n, shape)
-            turn = (lines.a >= start) & (lines.a <= (start + n)[:, None])
-            kappa = np.where(turn, lines.kappa, 0.0).max(axis=1)
-            beside = (lines.a >= first) & (lines.a <= first + c.front)
-            aside = np.abs(lines.d - blocked.d)[:, beside].max(axis=1, initial=0.0)
-            clearance = np.where(lines.a < behind, lines.clearance(obstacles), np.inf).min(axis=1)
-            gap = np.minimum(np.minimum(clearance, lines.wall_gap(behind)), c.roomy_margin)
-            gap = gap - aside * (1.0 - np.minimum(limit / np.maximum(kappa, 1e-6), 1.0))
-            gap[kappa > 1.1 * limit] = -np.inf
-            i = int(np.argmax(gap))
-            if math.isinf(gap[i]):
-                continue
-            grip = max(c.last_grip, 1.05 * float(kappa[i]) * speed ** 2 / a_y)    # the line must not brake in the turn
-            found.append((float(gap[i]), int(t[i]), float(n[i]), shape, grip))
-        return max(found, key=lambda f: f[0], default=None)
+    def room(self, obstacles, reference, s, car_d, until=math.inf):
+        """[m] smallest distance to obstacles and walls on `reference` up to the station `until` ahead."""
+        window = _Window(self.lanes, reference, s, car_d, self.config, self.transition)
+        line = window.present(reference.d)
+        gap = np.where(line.a < until, line.clearance(obstacles), np.inf).min(initial=np.inf)
+        return float(min(gap, line.wall_gap(until)[0]))
 
-    def brake_line(self, stage, obstacles, old, s, car_d, scale):
-        """`old` with speed 0 from the last station that keeps the stop gap (STOP), or with `slow_speed` from
-        where the car can still stop from that speed (SLOW)."""
+    def free_way(self, obstacles, old, targets, s, car_d, speed, scale, yaw, first):
+        """The widest way past the obstacle that steering and tyres allow, on the lines or not. If the car does
+        not fit it is the one with the least contact: the plan's gap is negative then."""
         c, base, limits = self.config, self.lanes.base, self.lanes.limits
-        window = _Window(self.lanes, old, s, car_d, c, self.transition)
-        line = window.present(old.d)
-        near = line.clearance(obstacles)
-        contact = float(first_below(near, line.a, c.keep_margin)[0])
-        # only the approach to the obstacle that is in the way, not one the car is passing
-        k = int(np.searchsorted(line.a, contact))
-        while k > 0 and near[0, k - 1] < c.stop_gap and line.a[k - 1] > contact - c.stop_gap - 0.2:
-            k -= 1
+        grip, a_dec, sharp = c.free_grip * limits['a_y'], c.free_grip * limits['a_dec'], self.transition.sharp_kappa
+        # until the new way arrives the car follows the old line
+        lead = speed * (self.transition.lead_time + c.free_time)
+        xy = base.points(old.d + car_d - base.at(old.d, s))
+        course = np.unwrap(np.arctan2(*(np.roll(xy, -1, axis=0) - np.roll(xy, 1, axis=0)).T[::-1]))
+        along = np.append(np.arange(0.0, lead, 0.1), lead)
+        window = np.argsort(self._signed(s))
+        at = self._signed(s)[window]
+        begin = np.column_stack([np.interp(along, at, xy[window, k]) for k in (0, 1)])
+        sin, cos = (np.interp(along[[0, -1]], at, f(course)[window]) for f in (np.sin, np.cos))
+        turned = 0.0 if yaw is None else wrap_angle(yaw - math.atan2(sin[0], cos[0]))
+        start = (*begin[-1], math.atan2(sin[1], cos[1]) + turned * max(1.0 - lead, 0.0))
+        bend = float(np.interp(lead, at, curvature(xy)[window]))
+        until = first + c.front + 0.8
+        space = FreeSpace(self.lanes.field, obstacles, start[:2], c.horizon + 2.0)
+        slowest = math.sqrt(grip / sharp)
+
+        def braking(distance):
+            v = math.sqrt(max(speed ** 2 - 2.0 * a_dec * distance, slowest ** 2))
+            return min(sharp, max(grip / v ** 2, min(1.05 * abs(bend), 1.1 * limits['a_y'] / v ** 2)))
+
+        modes = [(braking, None)]
+        if speed > 1.2 * slowest:
+            held = min(sharp, c.last_grip * limits['a_y'] / speed ** 2)
+            modes.append((lambda _: held, speed))
+        found = []
+        for allowed, hold in modes:
+            path = search(space, base, start, float(np.clip(bend, -sharp, sharp)), allowed, until - lead,
+                          outline(c.front, c.rear, c.half_width), c.roomy_margin)
+            if path is None:
+                continue
+            path.xy = np.concatenate([begin[:-1], path.xy])
+            target, reference = self._from_path(path, old, targets, s, car_d, scale, hold)
+            found.append(Plan(FREE, target, reference, self.room(obstacles, reference, s, car_d, until)))
+            if found[0].gap >= c.free_margin:
+                break
+        return max(found, key=lambda p: p.gap, default=None)
+
+    def _signed(self, s):
+        """[m] from station s to every station, negative behind it."""
+        ahead = self.lanes.base.ahead(s)
+        return np.where(ahead > 0.5 * self.lanes.base.length, ahead - self.lanes.base.length, ahead)
+
+    def _from_path(self, path, old, targets, s, car_d, scale, hold):
+        """(line it ends on, closed reference) of a path in the map; `hold` [m/s] keeps the speed on it."""
+        c, base, limits = self.config, self.lanes.base, self.lanes.limits
+        at, d = offsets(base, path.xy, s)
+        end, d_end = at[-1], d[-1]
+        slope = (d[-1] - d[-4]) / max(at[-1] - at[-4], 1e-3) if len(d) > 4 else 0.0
         ahead = base.ahead(s)
-        cap = scale * old.v
-        at, lowest = line.a[min(k, len(line.a) - 1)], 0.0
-        if stage == SLOW:
-            at, lowest = max(contact - self.stop_room(c.slow_speed) - 0.1, 0.0), c.slow_speed
+        back = base.length - ahead
+        line = min([0, *[int(i) for i in targets]], key=lambda i: abs(base.at(self.lanes.d[i], s + end) - d_end))
+        goal = self.lanes.d[line]
+        slope -= (base.at(goal, s + end + 0.1) - base.at(goal, s + end - 0.1)) / 0.2
+        out = goal + join(ahead - end, d_end - base.at(goal, s + end), slope, c.free_join)
+        out = np.where(ahead <= end, np.interp(ahead, at, d), out)
+        # behind the car the old line, so that a car that is a little behind the plan finds one
+        behind, rejoin = self.transition.behind, self.transition.rejoin
+        near = back <= behind + rejoin
+        kept = 1.0 - smoothstep((back[near] - behind) / rejoin)
+        before = old.d[near] + (car_d - base.at(old.d, s)) * (1.0 - smoothstep(back[near] / behind))
+        out[near] = goal[near] + kept * (before - goal[near])
+        for _ in range(2):      # the arcs change their curvature at once, the steering does not
+            out = (np.roll(out, 1) + 2.0 * out + np.roll(out, -1)) / 4.0
+        xy = base.points(out)
+        kappa = np.abs(curvature(xy))
+        kappa[near] = 0.0
+        part = ahead <= end + c.free_join
+        a_y = np.where(part, c.free_grip, self.transition.grip_share) * limits['a_y']
+        cap = np.minimum(np.sqrt(a_y / np.maximum(kappa, 1e-6)), scale * self.lanes.v[line])
+        if hold is not None:
+            cap[ahead <= end] = hold
+            kappa[ahead <= end] = 0.0
+        v = limit_speed(cap, kappa, steps(xy), limits['a_y'], limits['a_acc'], limits['a_dec'])
+        return line, Reference(out, v / scale, float(end + c.free_join), 0.0, float(s))
+
+    def slow_line(self, obstacles, old, s, car_d, scale):
+        """`old`, braking to `slow_speed` where the car could still stop from that speed."""
+        c, base, limits = self.config, self.lanes.base, self.lanes.limits
+        contact = self.conflict(obstacles, old, s, car_d, c.keep_margin)
+        ahead = base.ahead(s)
+        at = max(contact - self.stop_room(c.slow_speed) - 0.1, 0.0)
         braked = (ahead >= at - 1e-6) & (ahead < base.length / 2.0)
-        cap[braked] = np.minimum(cap[braked], lowest)
+        cap = scale * old.v
+        cap[braked] = np.minimum(cap[braked], c.slow_speed)
         xy = base.points(old.d)
         v = limit_speed(cap, np.abs(curvature(xy)), steps(xy), limits['a_y'], limits['a_acc'],
                         c.stop_grip * limits['a_dec'])
         station = int(np.argmin(np.where(braked, ahead, np.inf)))
-        return Plan(stage, -1, Reference(old.d, v / scale, old.length, old.braking, old.start_s), station=station)
+        return Plan(SLOW, -1, Reference(old.d, v / scale, old.length, old.braking, old.start_s), station=station)
 
 
 class ObstacleMemory:

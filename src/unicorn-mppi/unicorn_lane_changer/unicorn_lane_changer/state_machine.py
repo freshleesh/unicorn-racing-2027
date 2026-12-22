@@ -1,4 +1,4 @@
-"""GB_TRACK, TRANSITION, LANE_1..N, RECOVERY, SLOW and STOP. No ROS: requests, obstacles and the car's offset in,
+"""GB_TRACK, TRANSITION, LANE_1..N, RECOVERY and SLOW. No ROS: requests, obstacles and the car's offset in,
 reference out.
 
 A request is a line number: 0 the global raceline, 1..N a lane. The requested line is `home`: avoid()
@@ -6,11 +6,12 @@ leaves it for an obstacle and goes back to it.
 """
 import math
 
-from unicorn_lane_changer.avoidance import SLOW, STOP, SWERVE, AvoidanceConfig, Planner
+from unicorn_lane_changer.avoidance import FREE, SLOW, SWERVE, AvoidanceConfig, Planner
 from unicorn_lane_changer.transition import Reference, TransitionConfig, plan_change, plan_recovery
 
 GB_TRACK, TRANSITION, RECOVERY = 'GB_TRACK', 'TRANSITION', 'RECOVERY'
 GLOBAL_LINE = 0
+GONE = 3        # plans in a row without the obstacle before the car goes back; one scan may miss it
 
 
 def lane_state(lane):
@@ -27,13 +28,14 @@ class LaneStateMachine:
         self.current_lane = 0
         self.reference = self._line(GLOBAL_LINE)
         self.revision = 1           # changes with every new reference
-        self.s = self.d = None
+        self.s = self.d = self.yaw = None
+        self.free_since = 0         # plans in a row that found the home line free during an avoidance
         self.travelled = 0.0
         self.home = GLOBAL_LINE
         self.planner = Planner(lanes, avoidance or AvoidanceConfig(), self.config)
         self.maneuver = ''          # stage of the last avoidance, '' when there is none
-        self.held = None            # (reference, state) that go on when SLOW or STOP ends
-        self.braked = -1            # station from which SLOW or STOP has its speed
+        self.held = None            # (reference, state) that go on when SLOW ends
+        self.braked = -1            # station from which SLOW has its speed
         self.margin = self.planner.config.keep_margin       # [m] below it the present plan is replaced
         self.obstacles = []
 
@@ -83,7 +85,7 @@ class LaneStateMachine:
 
     @property
     def driven(self):
-        """The reference without the stop that may be on it."""
+        """The reference without the braking that may be on it."""
         return self.held[0] if self.held else self.reference
 
     def _blocked(self, reference, from_line=False):
@@ -109,36 +111,54 @@ class LaneStateMachine:
                 self.state, self.held, self.maneuver = state, None, ''
                 self._set_reference(reference)
                 return f'{state}: the way is free again'
-            if self.moving or self.target == self.home or self._blocked(self._line(self.home), from_line=True):
+            # a swerve is over before a new line would help, and it has no grip left for one
+            busy = self.moving and (self.maneuver in ('', SWERVE) or self.state == RECOVERY)
+            if busy or self.target == self.home or self._blocked(self._line(self.home), from_line=True):
+                self.free_since = 0
                 return None
             new = self._way_to(self.home, speed, scale)
             if self._blocked(new):
+                self.free_since = 0
+                return None
+            self.free_since += 1
+            if self.moving and self.free_since < GONE:
                 return None
             self._change(self.home, new, RECOVERY if self.home == GLOBAL_LINE else TRANSITION)
             self.maneuver = ''
             return f'{self.state}: back to line {self.home}'
         state = self.held[1] if self.held else self.state
         targets = [i for i in range(self.lanes.count + 1) if i != self.target or state in (TRANSITION, RECOVERY)]
-        plan = planner.plan(self.obstacles, self.driven, targets, self.s, self.d, speed, scale)
-        swerving = self.maneuver == SWERVE and self.moving and way < planner.config.committed
-        if swerving and plan.stage in (SWERVE, SLOW, STOP):
-            return None             # braking or a new turn in the middle of it takes the grip that turns the car
-        if plan.stage not in (SLOW, STOP):
+        self.free_since = 0
+        plan = planner.plan(self.obstacles, self.driven, targets, self.s, self.d, speed, scale, self.yaw)
+        if self.moving and plan.stage in (SWERVE, FREE, SLOW):
+            # braking or a new turn in the middle of a swerve takes the grip that turns the car
+            if self.maneuver == SWERVE and way < planner.config.committed:
+                return None
+            if self.maneuver == FREE and (plan.stage == SLOW or plan.gap < 0.03 + planner.room(
+                    self.obstacles, self.reference, self.s, self.d, way + 1.5)):
+                return None
+        if plan.stage != SLOW:
+            again = plan.stage == self.maneuver == FREE
             self._change(plan.target, plan.reference, TRANSITION)
             self.maneuver = plan.stage
             self.margin = min(self.margin, plan.gap - 0.03)     # a narrow way out is not replaced for being narrow
-            return f'{plan.stage}: line {plan.target} over {plan.reference.length:.1f} m, blocked in {way:.1f} m'
+            if again:
+                return None
+            where = f'beside the lanes, room {plan.gap:.2f} m, to' if plan.stage == FREE else ''
+            return (f'{plan.stage}: {where} line {plan.target} over {plan.reference.length:.1f} m, '
+                    f'blocked in {way:.1f} m').replace(':  ', ': ')
         if self.held is None:
             self.held = (self.reference, self.state)
-        changed = self.maneuver != plan.stage
-        self.state = self.maneuver = plan.stage
+        changed = self.maneuver != SLOW
+        self.state = self.maneuver = SLOW
         if changed or abs(plan.station - self.braked) > 1:
             self._set_reference(plan.reference)
             self.braked = plan.station
-        return f'{plan.stage}: no line is free, blocked in {way:.1f} m' if changed else None
+        return f'{SLOW}: no way around yet, blocked in {way:.1f} m' if changed else None
 
-    def update(self, s, d):
-        """Called at every position; returns True when the state changed."""
+    def update(self, s, d, yaw=None):
+        """Called at every position; returns True when the state changed. `yaw` [rad] is the car's in the map."""
+        self.yaw = yaw
         if self.s is not None:
             length = self.lanes.base.length
             self.travelled += (s - self.s + length / 2.0) % length - length / 2.0

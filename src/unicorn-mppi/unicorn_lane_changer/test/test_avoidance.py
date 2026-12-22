@@ -4,9 +4,10 @@ import numpy as np
 import pytest
 from synthetic import lanes
 
-from unicorn_lane_changer.geometry import curvature
-from unicorn_lane_changer.avoidance import (BRAKE, GENTLE, SLOW, STOP, SWERVE, AvoidanceConfig, ObstacleMemory, Planner,
+from unicorn_lane_changer.avoidance import (BRAKE, FREE, GENTLE, SLOW, SWERVE, AvoidanceConfig, ObstacleMemory, Planner,
                                             _Window, first_below)
+from unicorn_lane_changer.geometry import BaseLine, curvature
+from unicorn_lane_changer.lane_set import LaneSet
 from unicorn_lane_changer.state_machine import GB_TRACK, RECOVERY, LaneStateMachine
 from unicorn_lane_changer.transition import S_CURVES, Reference, TransitionConfig
 
@@ -34,19 +35,19 @@ def outline_gap(planner, tracks, line, obstacles):
 
 
 @pytest.mark.parametrize('speed, gap, stage', [
-    (3.0, 5.0, GENTLE), (2.0, 1.2, BRAKE), (4.0, 1.9, SWERVE), (2.0, 0.5, STOP), (1.0, 0.5, STOP)])
+    (3.0, 5.0, GENTLE), (2.0, 1.2, BRAKE), (4.0, 1.9, SWERVE), (4.0, 1.0, FREE), (1.0, 0.4, FREE)])
 def test_the_first_possible_stage_is_used(speed, gap, stage):
     tracks, planner = setup()
     found = plan(planner, tracks, [at_gap(gap)], speed)
     assert found.stage == stage
-    if stage != STOP:
+    if stage != FREE:
         assert outline_gap(planner, tracks, found.reference, [at_gap(gap)]) > 0.03
 
 
 @pytest.mark.parametrize('speed, gap', [(1.0, 0.9), (2.0, 1.1), (3.0, 1.6), (4.0, 2.3)])
 def test_smallest_gaps_of_the_goals(speed, gap):
     tracks, planner = setup()
-    assert plan(planner, tracks, [at_gap(gap)], speed).stage != STOP
+    assert plan(planner, tracks, [at_gap(gap)], speed).stage in (GENTLE, BRAKE, SWERVE)
 
 
 def test_a_swerve_neither_brakes_nor_asks_for_more_than_the_steering_and_the_tyres_have():
@@ -71,15 +72,28 @@ def test_the_lane_with_the_least_sideways_movement_wins_and_must_stay_free():
     assert far.target != 4 and far.stage == GENTLE
 
 
-def test_stop_keeps_its_distance():
-    tracks, planner = setup()
-    wall = [at_gap(4.0, d) for d in (-0.8, -0.4, 0.0, 0.4, 0.8)]
-    found = plan(planner, tracks, wall, 3.0)
-    assert found.stage == STOP
-    ahead = tracks.base.ahead(0.5)
-    rest = ahead[found.reference.v <= 0.0].min()
-    assert 0.2 <= 4.0 - rest <= 0.6
-    assert found.reference.v[ahead < 0.2].min() > 2.5
+def bunched(spread=0.1):
+    """A track 2.2 m wide whose lanes all lie within `spread` of the raceline, as in a tight bend."""
+    wide = lanes()
+    corridor = {k: getattr(wide, k) for k in ('lower', 'upper', 'wall_left', 'wall_right')}
+    return LaneSet(BaseLine(wide.base.xy), wide.d * spread / 0.8, wide.v, corridor, wide.limits, wide.field)
+
+
+@pytest.mark.parametrize('speed, gap', [(0.0, 0.8), (1.5, 1.2), (2.4, 2.5), (3.0, 6.0)])
+def test_the_free_space_beside_the_lanes_is_used_when_they_are_all_blocked(speed, gap):
+    tracks = bunched()
+    planner = Planner(tracks, AvoidanceConfig(horizon=8.0), TransitionConfig())
+    found = plan(planner, tracks, [at_gap(gap)], speed)
+    assert found.stage == FREE and found.gap > 0.05
+    line = found.reference
+    assert outline_gap(planner, tracks, line, [at_gap(gap)]) > 0.05
+    xy, ahead = tracks.base.points(line.d), tracks.base.ahead(0.5)
+    turn = (ahead > 0.2) & (ahead < line.length)
+    kappa = np.abs(curvature(xy))[turn]
+    assert kappa.max() < 1.1 * planner.transition.sharp_kappa
+    assert (kappa * line.v[turn] ** 2).max() < tracks.limits['a_y']
+    # it ends on a line
+    assert min(np.abs(line.d - d)[(ahead > line.length + 0.3) & (ahead < 12.0)].max() for d in tracks.d) < 0.01
 
 
 def test_s_curves_are_steps_that_start_harder_with_an_early_split():
@@ -96,6 +110,18 @@ def machine(half_width=0.8):
     m = LaneStateMachine(lanes(half_width))
     m.update(0.0, 0.0)
     return m
+
+
+def test_the_car_goes_back_as_soon_as_the_obstacle_is_gone():
+    m = machine()
+    obstacle = [(4.0, 0.0, RADIUS)]
+    m.set_obstacles(obstacle)
+    m.avoid(2.0)
+    assert m.state == 'TRANSITION' and m.target != 0
+    m.update(1.0, m.lanes.base.at(m.reference.d, 1.0))
+    m.set_obstacles([])
+    assert [m.avoid(2.0) is None for _ in range(3)] == [True, True, False]
+    assert m.state == RECOVERY and m.target == 0
 
 
 def drive(m, obstacles, distance, speed=2.0, step=0.05):
@@ -136,13 +162,11 @@ def test_a_blocked_line_is_refused():
     assert m.request(1, 1.0)[0]
 
 
-def test_stop_and_go_on_when_the_obstacle_is_gone():
+def test_the_car_never_stops_even_when_it_does_not_fit():
     m = machine(half_width=0.1)
-    _, states = drive(m, [(5.0, 0.0, RADIUS)], 8.0)
-    assert states[-1] == STOP and 0.2 <= 5.0 - RADIUS - 0.455 - m.s <= 0.6
-    m.set_obstacles([])
-    m.avoid(0.0)
-    assert m.state == GB_TRACK and m.reference.v.min() > 0.0
+    start = m.s
+    _, states = drive(m, [(5.0, 0.0, RADIUS)], 12.0)
+    assert m.s - start > 11.0 and 'STOP' not in states
 
 
 def test_nothing_happens_without_an_obstacle_or_for_one_beside_the_track():
@@ -191,17 +215,15 @@ def test_first_below():
 
 def test_more_steering_use_passes_an_obstacle_that_is_closer_at_low_speed():
     tracks, planner = setup()
-    assert plan(planner, tracks, [at_gap(0.5)], 1.0).stage == 'STOP'
+    assert plan(planner, tracks, [at_gap(0.5)], 1.0).stage == FREE
     planner.transition.steering_use = 1.2
     assert plan(planner, tracks, [at_gap(0.5)], 1.0).stage in ('BRAKE', 'SWERVE')
-    # at speed the tyres are the limit, not the steering: no turn is left, so it brakes
-    assert plan(planner, tracks, [at_gap(1.0)], 4.0).stage == SLOW
 
 
-def test_too_late_to_stop_it_turns_although_the_room_is_too_small():
+def test_too_late_for_everything_it_takes_the_least_contact():
     tracks, planner = setup()
-    late = plan(planner, tracks, [at_gap(1.5)], 4.0)
-    assert late.stage == SWERVE and late.gap < planner.config.margin
+    late = plan(planner, tracks, [at_gap(0.6)], 4.0)
+    assert late.stage == FREE and -0.2 < late.gap < planner.config.margin
 
 
 def test_without_a_lane_change_a_fast_car_slows_down_and_does_not_stop():
@@ -213,9 +235,7 @@ def test_without_a_lane_change_a_fast_car_slows_down_and_does_not_stop():
     assert found.stage == SLOW
     ahead = tracks.base.ahead(0.5)
     assert found.reference.v[ahead < 6.0].min() == pytest.approx(planner.config.slow_speed, abs=0.05)
-    # at the last moment it turns, without braking in the turn
-    found = plan(planner, tracks, [at_gap(1.9)], 4.5)
-    assert found.stage == SWERVE and found.reference.v[ahead < 1.8].min() > 4.3
+    assert plan(planner, tracks, [at_gap(1.9)], 4.5).stage == FREE
 
 
 def test_the_last_way_out_is_kept_although_it_is_narrow():
@@ -224,7 +244,7 @@ def test_the_last_way_out_is_kept_although_it_is_narrow():
     obstacle = [(0.455 + RADIUS + 1.5, 0.0, RADIUS)]
     m.set_obstacles(obstacle)
     m.avoid(4.0)
-    assert m.maneuver == SWERVE
+    assert m.maneuver == FREE
     revision = m.revision
     m.update(0.24, m.lanes.base.at(m.reference.d, 0.24))
     m.set_obstacles(obstacle)
@@ -232,18 +252,21 @@ def test_the_last_way_out_is_kept_although_it_is_narrow():
     assert m.revision == revision
 
 
-def test_a_track_that_is_blocked_everywhere_means_stop_from_afar():
+def test_a_track_that_is_blocked_everywhere_is_driven_through_slowly():
     tracks, planner = setup()
     planner.config.horizon = 8.0
     wall = [at_gap(6.0, d) for d in np.arange(-1.2, 1.21, 0.2)]
-    assert plan(planner, tracks, wall, 4.5).stage == STOP
+    assert plan(planner, tracks, wall, 4.5).stage == SLOW
+    wall = [at_gap(0.8, d) for d in np.arange(-1.2, 1.21, 0.2)]
+    last = plan(planner, tracks, wall, 2.5)
+    assert last.stage == FREE and last.gap < 0.0 and last.reference.v.min() > 0.5
 
 
 def test_the_last_way_out_does_not_ask_for_more_than_the_tyres_have():
     tracks, planner = setup()
     for gap in (1.0, 1.5, 1.9):
         found = plan(planner, tracks, [at_gap(gap)], 4.0)
-        if found.stage == SWERVE:
+        if found.stage in (SWERVE, FREE):
             line = np.abs(curvature(tracks.base.points(found.reference.d)))
-            turn = tracks.base.ahead(0.5) < found.reference.length
-            assert line[turn].max() * 4.0 ** 2 <= 1.25 * planner.config.last_grip * tracks.limits['a_y']
+            v, turn = found.reference.v, tracks.base.ahead(0.5) < found.reference.length
+            assert (line * v ** 2)[turn].max() <= 1.25 * planner.config.last_grip * tracks.limits['a_y']

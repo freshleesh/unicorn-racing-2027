@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 from synthetic import lanes
 
-from unicorn_lane_changer.avoidance import STOP, AvoidanceConfig, Planner, _Window
-from unicorn_lane_changer.obstacle_points import circles, cloud_xy
+from unicorn_lane_changer.avoidance import FREE, SLOW, AvoidanceConfig, Planner, _Window
+from unicorn_lane_changer.obstacle_points import Sightings, circles, cloud_xy
 from unicorn_lane_changer.transition import Reference, TransitionConfig
 
 
@@ -31,8 +31,8 @@ def test_a_long_object_at_the_wall_leaves_the_other_lanes_free():
     def stage(obstacles):
         return planner.plan(planner.ahead(obstacles, 0.5, 0.0), line, [1, 2, 3, 4, 5], 0.5, 0.0, 2.0).stage
 
-    assert stage([(4.0, 0.85, 1.5), (4.0, 0.0, 0.1)]) == STOP
-    assert stage(circles(np.vstack([board, box]))) != STOP
+    assert stage([(4.0, 0.85, 1.5), (4.0, 0.0, 0.1)]) in (FREE, SLOW)
+    assert stage(circles(np.vstack([board, box]))) not in (FREE, SLOW)
 
 
 @pytest.mark.parametrize('s', [0.5, 6.0, 14.0])
@@ -52,7 +52,18 @@ def test_clearance_is_exact_wherever_it_matters(s):
                        np.maximum(side - config.half_width, 0.0)) - radius
         full = np.minimum(full, gap)
     found = lines.clearance(obstacles)
-    near = full < config.stop_gap
+    near = full < config.roomy_margin
     assert near.any()
     np.testing.assert_allclose(found[near], full[near])
-    assert (found[~near] >= config.stop_gap).all()
+    assert (found[~near] >= config.roomy_margin).all()
+
+
+def test_an_obstacle_remembered_from_the_last_lap_waits_until_it_is_seen():
+    sightings, box = Sightings(forget=13.0), (4.0, 1.0, 0.05)
+    assert sightings.filter([box]) == []
+    sightings.update([(4.1, 1.0, 0.2)], driven=2.0)
+    assert sightings.filter([box, (6.0, 1.0, 0.05)]) == [box]
+    sightings.update([], driven=10.0)       # out of sight, still the same lap
+    assert sightings.filter([box]) == [box]
+    sightings.update([], driven=20.0)
+    assert sightings.filter([box]) == []
