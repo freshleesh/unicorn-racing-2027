@@ -25,6 +25,8 @@ def generate_launch_description():
                           'path_topic': '/behavior_strategy', 'avoid': True,
                           # the points, not /obstacle_map/obstacles: its circles around long objects block free lanes
                           'obstacle_cloud_topics': ['/obstacle_map/static', '/obstacle_map/dynamic'],
+                          'kept_cloud_topic': '/obstacle_map/static', 'visible_topic': '/obstacle_map/obstacles',
+                          'own_messages': False,        # the board's recorder does not have them
                           'avoidance.horizon': 8.0,
                           'transition.steering_use': ParameterValue(LaunchConfiguration('steering_use'),
                                                                     value_type=float)}]),

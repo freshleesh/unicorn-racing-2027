@@ -4,6 +4,7 @@
 
 Needs a terminal of its own; ros2 launch gives its nodes no keyboard.
 """
+import json
 import select
 import sys
 import termios
@@ -11,9 +12,7 @@ import tty
 
 import rclpy
 from rclpy.node import Node
-from std_msgs.msg import Int8
-
-from unicorn_mppi_msgs.msg import LaneState
+from std_msgs.msg import Int8, String
 
 
 def request_of(key):
@@ -28,19 +27,19 @@ class Keyboard(Node):
         super().__init__('lane_keyboard')
         self.publisher = self.create_publisher(Int8, '/lane_changer/request', 10)
         self.state = None
-        self.create_subscription(LaneState, '/lane_changer/state', self.on_state, 10)
+        self.create_subscription(String, '/lane_changer/status', self.on_state, 10)
 
     def on_state(self, m):
-        self.state = m
+        self.state = json.loads(m.data)
 
     def status(self):
         m = self.state
         if m is None:
-            return 'waiting for /lane_changer/state'
-        if not m.position_valid:
-            return f'{m.state}  (no fresh odometry, requests are ignored)'
-        target = f'lane {m.target_line}' if m.target_line else 'raceline'
-        return f'{m.state:<10} car in lane {m.current_lane}  target {target}  error {m.error:+.2f} m'
+            return 'waiting for /lane_changer/status'
+        if not m['position_valid']:
+            return f'{m["state"]}  (no fresh odometry, requests are ignored)'
+        target = f'lane {m["target_line"]}' if m['target_line'] else 'raceline'
+        return f'{m["state"]:<10} car in lane {m["current_lane"]}  target {target}  error {m["error"]:+.2f} m'
 
 
 def main():

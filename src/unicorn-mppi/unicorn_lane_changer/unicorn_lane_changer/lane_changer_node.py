@@ -18,7 +18,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 from unicorn_lane_changer.avoidance import AvoidanceConfig, ObstacleMemory
 from unicorn_lane_changer.lane_set import LaneSet
 from unicorn_lane_changer.local_path import path_columns, stations_ahead
-from unicorn_lane_changer.obstacle_points import circles, cloud_xy
+from unicorn_lane_changer.obstacle_points import Sightings, circles, cloud_xy
 from unicorn_lane_changer.state_machine import LaneStateMachine
 from unicorn_lane_changer.transition import TransitionConfig
 from unicorn_mppi_msgs.msg import LaneState, ObstacleCircles, ReferenceLine
@@ -54,8 +54,12 @@ class LaneChanger(Node):
         self.odom, self.index, self.sent = None, None, 0
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.reference_pub = self.create_publisher(ReferenceLine, '/lane_changer/reference', latched)
-        self.state_pub = self.create_publisher(LaneState, '/lane_changer/state', 10)
+        self.status_pub = self.create_publisher(String, '/lane_changer/status', 10)
+        # A rosbag2 recorder that does not have our message types stops looking for topics when it meets one.
+        self.reference_pub = self.state_pub = None
+        if p('own_messages', True):
+            self.reference_pub = self.create_publisher(ReferenceLine, '/lane_changer/reference', latched)
+            self.state_pub = self.create_publisher(LaneState, '/lane_changer/state', 10)
         self.lanes_pub = self.create_publisher(MarkerArray, '/lane_changer/lanes', latched)
         self.active_pub = self.create_publisher(Marker, '/lane_changer/active', latched)
         self.maneuver_pub = self.create_publisher(String, '/lane_changer/maneuver', latched)
@@ -64,6 +68,13 @@ class LaneChanger(Node):
         # clouds of an obstacle map that confirms and remembers by itself
         clouds = [c for c in p('obstacle_cloud_topics', ['']) if c]
         self.clouds, self.cloud_time = {}, None
+        # the cloud that keeps obstacles unseen, and the topic that says which ones the lidar hits now
+        self.kept_cloud, visible = p('kept_cloud_topic', ''), p('visible_topic', '')
+        self.sightings, self.visible_time = Sightings(0.5 * self.lanes.base.length), -math.inf
+        self.driven, self.last = 0.0, None
+        if self.avoid and self.kept_cloud and visible:
+            from ur_msgs.msg import ObstacleArray       # only ur-racestack has it
+            self.create_subscription(ObstacleArray, visible, self.on_visible, qos_profile_sensor_data)
         if self.avoid and clouds:
             for c in clouds:
                 self.create_subscription(PointCloud2, c, lambda m, c=c: self.on_cloud(c, m), 1)
@@ -109,6 +120,10 @@ class LaneChanger(Node):
 
     def on_odom(self, m):
         self.odom = m
+        x, y = m.pose.pose.position.x, m.pose.pose.position.y
+        if self.last is not None and math.hypot(x - self.last[0], y - self.last[1]) < 0.5:     # not a new start pose
+            self.driven += math.hypot(x - self.last[0], y - self.last[1])
+        self.last = x, y
 
     def car(self):
         p, q = self.odom.pose.pose.position, self.odom.pose.pose.orientation
@@ -128,6 +143,16 @@ class LaneChanger(Node):
         self.clouds[name] = circles(cloud_xy(m.data, m.point_step, (at['x'], at['y']), m.is_bigendian))
         self.cloud_time = time.monotonic()
 
+    def on_visible(self, m):
+        self.sightings.update([(o.x_m, o.y_m, 0.5 * o.size) for o in m.obstacles if o.is_visible], self.driven)
+        self.visible_time = time.monotonic()
+
+    def cloud_obstacles(self):
+        """Obstacles of the clouds; those the map only remembers from the last lap wait until they are seen."""
+        known = time.monotonic() - self.visible_time < 1.0
+        return [o for name, found in self.clouds.items()
+                for o in (self.sightings.filter(found) if known and name == self.kept_cloud else found)]
+
     def check_clouds(self):
         if self.cloud_time is None:
             self.get_logger().warning('no obstacle map yet: nothing is avoided', throttle_duration_sec=10.0)
@@ -146,7 +171,7 @@ class LaneChanger(Node):
             return
         self.planned = now
         start = time.perf_counter()
-        obstacles = self.memory.obstacles(now, self.car()) + [c for found in self.clouds.values() for c in found]
+        obstacles = self.memory.obstacles(now, self.car()) + self.cloud_obstacles()
         self.machine.set_obstacles(obstacles)
         event = self.machine.avoid(abs(self.odom.twist.twist.linear.x), self.scale)
         if event:
@@ -185,7 +210,7 @@ class LaneChanger(Node):
         if position is None:
             self.get_logger().warning(f'request {m.data} ignored: no fresh odometry')
             return
-        if self.machine.update(*position):
+        if self.machine.update(*position, self.car()[2]):
             self.get_logger().info(f'-> {self.machine.state}')
         before = self.machine.state
         accepted, reason = self.machine.request(int(m.data), abs(self.odom.twist.twist.linear.x), self.scale)
@@ -199,24 +224,28 @@ class LaneChanger(Node):
         position = self.position()
         if time.monotonic() - self.scale_time > 3.0:    # ff reports once a second; another controller runs now
             self.scale = self.default_scale
-        if position is not None and self.machine.update(*position):
+        if position is not None and self.machine.update(*position, self.car()[2]):
             self.get_logger().info(f'-> {self.machine.state} (error {self.machine.error:+.2f} m)')
         if position is not None and self.avoid:
             self.avoid_obstacles()
         if self.machine.revision != self.sent:
             self.publish_reference()
-        m = LaneState()
-        m.header.stamp = self.get_clock().now().to_msg()
-        m.header.frame_id = 'map'
-        m.state = self.machine.state
-        m.position_valid = position is not None
-        m.current_lane = self.machine.current_lane
-        m.target_line = self.machine.target
-        if position is not None:
-            m.s, m.d, m.error = float(position[0]), float(position[1]), float(self.machine.error)
-        self.state_pub.publish(m)
+        self.publish_state(position)
         if self.path_pub is not None and position is not None:
             self.publish_path(position[0])
+
+    def publish_state(self, position):
+        values = {'state': self.machine.state, 'position_valid': position is not None,
+                  'current_lane': self.machine.current_lane, 'target_line': self.machine.target}
+        if position is not None:
+            values.update(s=float(position[0]), d=float(position[1]), error=float(self.machine.error))
+        self.status_pub.publish(String(data=json.dumps({**values, 'maneuver': self.machine.maneuver})))
+        if self.state_pub is None:
+            return
+        m = LaneState(**values)
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = 'map'
+        self.state_pub.publish(m)
 
     def publish_path(self, s):
         m = self.strategy()
@@ -229,15 +258,16 @@ class LaneChanger(Node):
     def publish_reference(self):
         machine, lanes = self.machine, self.lanes
         d, xy = machine.reference.d, lanes.base.points(machine.reference.d)
-        m = ReferenceLine()
-        m.header.stamp = self.get_clock().now().to_msg()
-        m.header.frame_id = 'map'
-        m.name = machine.state
-        m.x, m.y = xy[:, 0].tolist(), xy[:, 1].tolist()
-        m.speed = machine.reference.v.tolist()
-        m.d_left = np.maximum(lanes.wall_left - d, 0.0).tolist()
-        m.d_right = np.maximum(lanes.wall_right + d, 0.0).tolist()
-        self.reference_pub.publish(m)
+        if self.reference_pub is not None:
+            m = ReferenceLine()
+            m.header.stamp = self.get_clock().now().to_msg()
+            m.header.frame_id = 'map'
+            m.name = machine.state
+            m.x, m.y = xy[:, 0].tolist(), xy[:, 1].tolist()
+            m.speed = machine.reference.v.tolist()
+            m.d_left = np.maximum(lanes.wall_left - d, 0.0).tolist()
+            m.d_right = np.maximum(lanes.wall_right + d, 0.0).tolist()
+            self.reference_pub.publish(m)
         if self.path_pub is not None:
             columns = {k: v.tolist() for k, v in path_columns(lanes, machine.reference).items()}
             self.waypoints = [self.waypoint(id=i, **{k: v[i] for k, v in columns.items()})

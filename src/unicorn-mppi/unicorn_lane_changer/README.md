@@ -1,7 +1,7 @@
 # unicorn_lane_changer
 
 Parallel lanes of minimum curvature between the walls, made offline, and the state machine that moves the car between them while driving.
-It goes around static obstacles by itself, or stops for them. Lines can also be requested on a topic, for which there is a keyboard node.
+It goes around static obstacles by itself, on a lane or beside the lanes; it never stops for them. Lines can also be requested on a topic, for which there is a keyboard node.
 
 ## Run
 
@@ -28,7 +28,10 @@ There the lane changer is a planner and nothing else: `racestack.launch.py` star
 The path has the speeds of the lanes. ff multiplies them with its own `speed_scale`, which the lane changer reads from `/ff/state`; for other controllers it plans with 1.0 (parameter `speed_scale`).
 It reads the points of the Obstacle map module (`/obstacle_map/static` and `/obstacle_map/dynamic`), not its circles: the circle around a long object at a wall also covers free lanes. That map confirms and remembers obstacles by itself, so `obstacle_confirm` does not apply. Without it nothing is avoided (a warning says so); if it goes silent, its last obstacles are kept. Obstacles count from 8 m ahead of the rear axle (`avoidance.horizon`).
  If the planner stops, ff goes back to the raceline after 0.3 s and drives on without avoidance; L1 stops after 0.2 s.
-Limit the speed to what the car can stop from within the distance at which obstacles are seen: known 6 m ahead, 4.7 m/s was fine and 9 m/s was not. `make_lanes` needs quadprog and matplotlib, which the car image may not have, so lanes are made on a laptop and copied to the car.
+Limit the speed to what the car can stop from within the distance at which obstacles are seen: known 6 m ahead, 4.7 m/s was fine and 9 m/s was not.
+The map keeps an obstacle that was taken away until the lidar sees through its place, which can be a lap later. So points of `kept_cloud_topic` (`/obstacle_map/static`) only count when an obstacle of `visible_topic` (`/obstacle_map/obstacles`, `is_visible`) was there within the last half lap. An obstacle behind a bend is therefore avoided only once it is in sight. Without `visible_topic` all points count.
+`own_messages` is false there: `/lane_changer/state` and `/lane_changer/reference` are not published, because a rosbag2 recorder without `unicorn_mppi_msgs` stops looking for topics when it meets them. `/lane_changer/status` has the same values as text.
+`make_lanes` needs quadprog and matplotlib, which the car image may not have, so lanes are made on a laptop and copied to the car.
 
 ## States
 
@@ -38,7 +41,6 @@ Limit the speed to what the car can stop from within the distance at which obsta
 | `TRANSITION` | blend from the present reference to the lane | the blend is over and the car is within `arrive_error` (0.15 m) of the lane: `LANE_n` |
 | `LANE_n` | lane n | another line is requested; otherwise it is held for any number of laps |
 | `SLOW` | the present line, braking to `avoidance.slow_speed` (2.5 m/s) | a line is free again |
-| `STOP` | the present line with speed 0 in front of the obstacle | a line is free again |
 | `RECOVERY` | blend back to the raceline | same condition: `GB_TRACK` |
 
 A request is accepted in every state, also during a blend: the new one starts from the present reference.
@@ -53,10 +55,11 @@ A request for the present target, for an unknown line, or without fresh odometry
 | `/obstacles/poses` (`obstacle_topic`) | `geometry_msgs/PoseArray` | in: obstacle centres, frame `map` |
 | `obstacle_circles_topic` (off by default) | `unicorn_mppi_msgs/ObstacleCircles` | in, instead of `obstacle_topic`: centres and diameters, frame `map` |
 | `obstacle_cloud_topics` (off by default) | `sensor_msgs/PointCloud2` | in, instead of both: occupied points of an obstacle map, frame `map`, x and y as float32 |
-| `/lane_changer/maneuver` | `std_msgs/String` | out, latched: `GENTLE`, `BRAKE`, `SWERVE`, `SLOW`, `STOP`, or empty |
+| `/lane_changer/maneuver` | `std_msgs/String` | out, latched: `GENTLE`, `BRAKE`, `SWERVE`, `FREE`, `SLOW`, or empty |
 | `/state_estimator/odom` (`odom_topic`) | `nav_msgs/Odometry` | in |
-| `/lane_changer/state` | `unicorn_mppi_msgs/LaneState` | out, 50 Hz |
-| `/lane_changer/reference` | `unicorn_mppi_msgs/ReferenceLine` | out, latched, only when the line changes |
+| `/lane_changer/status` | `std_msgs/String` | out, 50 Hz: state, lane, target, position and maneuver as JSON |
+| `/lane_changer/state` | `unicorn_mppi_msgs/LaneState` | out, 50 Hz; off with `own_messages:=false` |
+| `/lane_changer/reference` | `unicorn_mppi_msgs/ReferenceLine` | out, latched, only when the line changes; off with `own_messages:=false` |
 | `path_topic` (off by default) | `ur_msgs/BehaviorStrategy` | out, 50 Hz while odometry is fresh: the next `path_length` (15 m) of the reference |
 | `/lane_changer/lanes`, `/lane_changer/active` | markers | out, latched |
 
@@ -75,7 +78,7 @@ All lines are stored as offsets `d` along the normals of the raceline, so changi
 
 Files in `maps/<map>/raceline/lanes/`: `lane_<n>.csv` (columns of `raceline.csv` plus `d_m`), `corridor.csv`, `drivable.npz` (the drivable cells, for the wall check of the avoidance), `lanes.yaml`, `lanes.png`. The node refuses lanes made for another version of `raceline.csv`; it does not notice a changed `track_mask.png`.
 
-The spacing follows the track width. Where the track is narrow, or a bend needs the whole width to stay below `kappa_max`, lanes come together and changing lane there moves the car little or not at all. On such maps (`map_1127_1959`) more obstacles on the raceline end in `STOP`.
+The spacing follows the track width. Where the track is narrow, or a bend needs the whole width to stay below `kappa_max`, lanes come together and changing lane there moves the car little or not at all. On such maps (`map_1127_1959`) more obstacles are passed beside the lanes (`FREE`).
 
 ## Transitions
 
@@ -104,11 +107,13 @@ When an obstacle blocks the present reference, the first stage that is possible 
 | `GENTLE` | the longest lane change (2.5 to 6 m) that clears the obstacle without extra braking, at 0.6 of a_y |
 | `BRAKE` | brakes on the present line, then turns within 1.5 to 6 m |
 | `SWERVE` | keeps its speed and turns at the limit of steering or tyres, then back the other way onto the lane; only when stopping is impossible or needs more room |
-| `SLOW` | brakes to 2.5 m/s on the present line and keeps looking for a lane change |
-| `STOP` | stands still 0.35 m in front of the obstacle (planned) and goes on when a line is free; only when no line has room for the car, or below `avoidance.stop_speed` (2 m/s) |
+| `FREE` | leaves the lanes: the widest way through the free space beside the obstacle, back onto a line 2.5 m behind it; brakes first as far as the turn needs (down to about 1.4 m/s) |
+| `SLOW` | brakes to 2.5 m/s on the present line while there is still room to brake, and keeps looking |
 
-When waiting any longer would leave less room, `SWERVE` is also used without its usual margins: the widest pass within 1.1 of a_y, **even if contact with the obstacle or a wall is expected**. If no turn is within that limit the car brakes (`SLOW`).
-After a contact above 2 m/s the speed command stays at 2.5 m/s, so be ready to cut the motor by hand.
+`FREE` is a search over arcs up to the steering limit (`free_path.py`) with 0.7 of a_y and of a_dec, because it brakes and turns at once; if that leaves less than `free_margin` (0.08 m), also one that keeps its speed at 1.1 of a_y. It is replaced while driving only by a way with at least 3 cm more room.
+**There is no stop.** When the car fits nowhere, `FREE` is the way with the shortest contact and the car drives into the obstacle; it never plans through a wall. The same happens on a track that is blocked completely, or with obstacles that are not there because the localization is wrong. Be ready to cut the motor by hand.
+
+When the avoided obstacle disappears the car goes back at once, after 3 plans in a row (about 0.2 s) without it; only a `SWERVE` is finished first.
 
 Every plan is checked with the car's outline against the obstacles and walls (`avoidance.py`). Once the obstacle is passed the car returns to the raceline, or to the lane that was requested last. A request for a blocked line is refused.
 

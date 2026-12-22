@@ -190,9 +190,36 @@ Simulated on the car computer with its ff controller, isolated from the car, sca
 
 At the bend exit the rear already slides 14 to 18 degrees in the simulation, so a turn finds no grip that is left. Turning only with 0.08 m of expected room and braking otherwise hit at 2.5 m/s there. The turn without that condition was chosen knowing this. With one tyre variant the car also crossed the wall mask by 0.025 m on the raceline, before and after the change.
 
+## No stop: a way beside the lanes
+
+In a recording from the car (0.8 of the raceline speed, `map_1223_0015`) it stopped twice in front of a box, both times in a bend where all lanes lie within 0.3 to 0.5 m and the box blocked all of them, although 0.7 and 1.2 m beside it were free. It also dodged boxes five times that had been taken away since the last lap. So:
+
+- `FREE` replaces `STOP`: a way through the free space, not bound to the lanes; the shortest contact when the car does not fit.
+- The car goes back to the raceline as soon as the obstacle is gone, and points that the obstacle map only remembers from the last lap wait until they are in sight.
+
+The recording replayed through the planner, frozen at single moments:
+
+| | Before | Now |
+|---|---|---|
+| First stop, 65.1 to 66.5 s | `STOP` | `FREE`, 0.15 to 0.22 m of room |
+| Second stop, 113.4 and 113.6 s | `STOP` | `FREE`, 0.04 and 0.06 m of room; contact when it starts at 113.8 s |
+| Five boxes that were gone | dodged | ignored at all five moments; in two of them a box came in sight there 1 to 2.5 s later |
+
+A closed-loop simulation with the calculation of the team's ff controller (`ff_core.py`, steering limit 0.45 rad, tyres level at 4.5 m/s^2, planning time included), one box of 0.30 m at 17 stations and three offsets, 51 runs per row. Runs that touch the box:
+
+| Speed scale | Box in sight | Before | Now | Before, slow computer | Now, slow computer |
+|---|---|---|---|---|---|
+| 0.8 | 8 m ahead | 3 | 1 | 7 | 2 |
+| 0.8 | 3.5 m ahead | 6 | 1 | 11 | 3 |
+| 1.0 | 8 m ahead | 5 | 1 | 7 | 3 |
+| 1.0 | 3.5 m ahead | 17 | 7 | 28 | 14 |
+
+Planning time counts 1.5 times that of the laptop (i5-8265U), 3 times for the slow computer. The outline touched the edge of a wall in 3 of the 204 runs (none before), by 0.03 m at most. At s 2.1 the car has 0.07 m on each side and touches in most runs. A plan takes up to about 0.1 s on the laptop, with single ones up to 0.17 s.
+
 ## Still open
 
 - The simulated tyres held up to 8 m/s^2 in the swerves. The car's tyres level off near 4.5 m/s^2, so distances for `SWERVE` are not valid for the car until they are measured.
-- `SLOW` and the last-moment `SWERVE` have not been driven on the car.
-- After `STOP` the car stands too close to turn past the obstacle, and it does not reverse. It waits until the obstacle is gone.
+- `FREE`, the immediate return and the wait for a sighting have not been driven on the car, nor run with the car's own ff and obstacle map. What `is_visible` means exactly there is taken from the message, not measured.
+- A box behind a bend is avoided later than before, because its memory no longer counts: 2 to 4 m ahead in the recording.
+- The car drives on into a track that is blocked completely, and does not reverse.
 - Only A8 used the real detector on a real simulated obstacle; the other runs gave the positions directly.
