@@ -26,7 +26,8 @@ class AvoidanceConfig:
     committed: float = 1.0      # [m] nearer than this only a contact counts: the plan is being carried out
     wall_margin: float = 0.03   # [m] car outline to wall; the outer lanes keep 0.03 to 0.05 at walls that stick out
     swerve_wall_margin: float = 0.02    # [m]
-    horizon: float = 5.0        # [m] obstacles farther ahead are ignored; obstacle_node sees false ones beyond that
+    horizon: float = 5.0        # [m] obstacles farther ahead are ignored; obstacle_node sees false ones beyond that.
+                                # Too short to change lanes above 4 m/s.
     clear_beyond: float = 3.0   # [m] a lane must be free this far behind the first obstacle
     gentle_max_length: float = 6.0      # [m]
     gentle_grip: float = 0.6    # share of the a_y of the raceline
@@ -90,12 +91,23 @@ class _Lines:
     def clearance(self, obstacles):
         """[m] car outline to the closest obstacle (x, y, radius) at every station; negative = contact."""
         c, out = self.window.config, np.full(self.x.shape, np.inf)
+        base, low, high = self.window.lanes.base, self.d.min(axis=0), self.d.max(axis=0)
+        xy, normal = base.xy[self.index], base.normal[self.index]
+        # farther away than any distance the planner asks for it stays inf
+        reach = math.hypot(c.front, c.half_width) + 0.05 + max(c.margin, c.brake_margin, c.roomy_margin, c.keep_margin,
+                                                               c.stop_gap)
         for ox, oy, radius in obstacles:
-            rx, ry = ox - self.x, oy - self.y
-            along, side = rx * self.cos + ry * self.sin, np.abs(ry * self.cos - rx * self.sin)
+            rel = np.array([ox, oy]) - xy
+            foot = np.clip((rel * normal).sum(axis=1), low, high)
+            near = np.flatnonzero(np.hypot(*(rel - foot[:, None] * normal).T) < reach + radius)
+            if not len(near):
+                continue
+            cos, sin = self.cos[:, near], self.sin[:, near]
+            rx, ry = ox - self.x[:, near], oy - self.y[:, near]
+            along, side = rx * cos + ry * sin, np.abs(ry * cos - rx * sin)
             gap = np.hypot(np.maximum(np.maximum(along - c.front, -c.rear - along), 0.0),
                            np.maximum(side - c.half_width, 0.0)) - radius
-            out = np.minimum(out, gap)
+            out[:, near] = np.minimum(out[:, near], gap)
         return out
 
     def wall_gap(self, until):
@@ -138,14 +150,22 @@ class Planner:
         self.lanes, self.config, self.transition = lanes, config, transition
 
     def ahead(self, obstacles, s, car_d):
-        """Obstacles that can matter: from beside the car to the horizon."""
-        out = []
-        for ox, oy, radius in obstacles:
-            so, _, _ = self.lanes.base.project(ox, oy, d_min=-self.lanes.wall_right, d_max=self.lanes.wall_left)
-            gap = (so - s) % self.lanes.base.length
-            if gap < self.config.horizon or gap > self.lanes.base.length - 1.0:
-                out.append((ox, oy, radius))
-        return out
+        """Obstacles that can matter: from beside the car to the horizon, and near enough to a lane."""
+        if not len(obstacles):
+            return []
+        lanes, base = self.lanes, self.lanes.base
+        all_ = np.asarray(obstacles, float)
+        rel = all_[:, None, :2] - base.xy
+        across, along = (rel * base.normal).sum(axis=2), (rel * base.tangent).sum(axis=2)
+        inside = (across > -lanes.wall_right - 0.2) & (across < lanes.wall_left + 0.2) & (np.abs(along) < 0.3)
+        distance = np.hypot(rel[..., 0], rel[..., 1])
+        distance[~inside & inside.any(axis=1)[:, None]] = np.inf
+        i, k = distance.argmin(axis=1), np.arange(len(all_))
+        gap = (base.s[i] + along[k, i] - s) % base.length
+        beside = 0.8 + all_[:, 2]       # [m] half a car turned across, its margin, and the lanes shifting
+        reachable = (across[k, i] > lanes.lower[i] - beside) & (across[k, i] < lanes.upper[i] + beside)
+        use = reachable & ((gap < self.config.horizon) | (gap > base.length - 1.0))
+        return [tuple(o) for o in all_[use].tolist()]
 
     def conflict(self, obstacles, reference, s, car_d, margin):
         """[m] the car can still drive on `reference` before it comes closer than `margin`; inf = free."""

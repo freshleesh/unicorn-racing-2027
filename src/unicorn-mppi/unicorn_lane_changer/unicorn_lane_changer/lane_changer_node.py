@@ -11,12 +11,14 @@ from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from sensor_msgs.msg import PointCloud2
 from std_msgs.msg import Int8, String
 from visualization_msgs.msg import Marker, MarkerArray
 
 from unicorn_lane_changer.avoidance import AvoidanceConfig, ObstacleMemory
 from unicorn_lane_changer.lane_set import LaneSet
 from unicorn_lane_changer.local_path import path_columns, stations_ahead
+from unicorn_lane_changer.obstacle_points import circles, cloud_xy
 from unicorn_lane_changer.state_machine import LaneStateMachine
 from unicorn_lane_changer.transition import TransitionConfig
 from unicorn_mppi_msgs.msg import LaneState, ObstacleCircles, ReferenceLine
@@ -58,9 +60,16 @@ class LaneChanger(Node):
         self.active_pub = self.create_publisher(Marker, '/lane_changer/active', latched)
         self.maneuver_pub = self.create_publisher(String, '/lane_changer/maneuver', latched)
         topic = p('obstacle_topic', '/obstacles/poses')
-        circles = p('obstacle_circles_topic', '')       # with diameters, instead of the centres of obstacle_topic
-        if self.avoid and circles:
-            self.create_subscription(ObstacleCircles, circles, self.on_circles, 10)
+        with_diameters = p('obstacle_circles_topic', '')
+        # clouds of an obstacle map that confirms and remembers by itself
+        clouds = [name for name in p('obstacle_cloud_topics', ['']) if name]
+        self.clouds, self.cloud_time = {}, None
+        if self.avoid and clouds:
+            for name in clouds:
+                self.create_subscription(PointCloud2, name, lambda m, name=name: self.on_cloud(name, m), 1)
+            self.create_timer(2.0, self.check_clouds)
+        elif self.avoid and with_diameters:
+            self.create_subscription(ObstacleCircles, with_diameters, self.on_circles, 10)
         elif self.avoid:
             self.create_subscription(PoseArray, topic, self.on_obstacles, qos_profile_sensor_data)
         self.create_subscription(Odometry, p('odom_topic', '/state_estimator/odom'), self.on_odom, 10)
@@ -111,6 +120,21 @@ class LaneChanger(Node):
     def on_circles(self, m):
         self.remember(m.header.frame_id, [(x, y, d / 2.0) for x, y, d in zip(m.x, m.y, m.diameter)])
 
+    def on_cloud(self, name, m):
+        if m.header.frame_id != 'map':
+            self.get_logger().error(f'{name}: frame {m.header.frame_id}, not map: ignored', throttle_duration_sec=5.0)
+            return
+        at = {f.name: f.offset for f in m.fields}
+        self.clouds[name] = circles(cloud_xy(m.data, m.point_step, (at['x'], at['y']), m.is_bigendian))
+        self.cloud_time = time.monotonic()
+
+    def check_clouds(self):
+        if self.cloud_time is None:
+            self.get_logger().warning('no obstacle map yet: nothing is avoided', throttle_duration_sec=10.0)
+        elif time.monotonic() - self.cloud_time > 1.0:
+            self.get_logger().warning('the obstacle map is silent: its last obstacles are kept',
+                                      throttle_duration_sec=10.0)
+
     def remember(self, frame, points):
         if self.odom is None or frame not in ('', 'map'):
             return
@@ -118,12 +142,12 @@ class LaneChanger(Node):
 
     def avoid_obstacles(self):
         now = self.get_clock().now().nanoseconds * 1e-9
-        obstacles = self.memory.obstacles(now, self.car())
-        self.machine.set_obstacles(obstacles)
         if 0.0 <= now - self.planned < self.replan_period:
             return
         self.planned = now
         start = time.perf_counter()
+        obstacles = self.memory.obstacles(now, self.car()) + [c for found in self.clouds.values() for c in found]
+        self.machine.set_obstacles(obstacles)
         event = self.machine.avoid(abs(self.odom.twist.twist.linear.x), self.scale)
         if event:
             taken = 1e3 * (time.perf_counter() - start)

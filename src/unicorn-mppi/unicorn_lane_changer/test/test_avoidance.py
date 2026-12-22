@@ -33,7 +33,7 @@ def outline_gap(planner, tracks, line, obstacles):
 
 
 @pytest.mark.parametrize('speed, gap, stage', [
-    (3.0, 5.0, GENTLE), (2.0, 1.2, BRAKE), (4.0, 2.0, SWERVE), (3.0, 0.8, STOP), (1.0, 0.5, STOP)])
+    (3.0, 5.0, GENTLE), (2.0, 1.2, BRAKE), (4.0, 1.9, SWERVE), (3.0, 0.8, STOP), (1.0, 0.5, STOP)])
 def test_the_first_possible_stage_is_used(speed, gap, stage):
     tracks, planner = setup()
     found = plan(planner, tracks, [at_gap(gap)], speed)
@@ -50,7 +50,7 @@ def test_smallest_gaps_of_the_goals(speed, gap):
 
 def test_a_swerve_neither_brakes_nor_asks_for_more_than_the_steering_and_the_tyres_have():
     tracks, planner = setup()
-    found = plan(planner, tracks, [at_gap(2.0)], 4.0)
+    found = plan(planner, tracks, [at_gap(1.9)], 4.0)
     line = found.reference
     passed = 4.0                # [m] until the obstacle is behind; the bend after it is slower
     turn = tracks.base.ahead(0.5) <= passed

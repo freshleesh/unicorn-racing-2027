@@ -24,9 +24,10 @@ ros2 run unicorn_lane_changer make_lanes map_1215_1631 --maps-root ~/racestack/u
 ros2 launch unicorn_lane_changer racestack.launch.py map:=map_1215_1631 maps_root:=/work/unicorn-rs/cars/nuc14/maps
 ```
 
-There the lane changer is a planner and nothing else: `racestack.launch.py` starts `unicorn_obstacle_adapter` and the lane changer, which publishes the present reference as a local path on `/behavior_strategy` (`ur_msgs/BehaviorStrategy`, 15 m from the car on, 50 Hz). Any controller that follows this topic drives it: the stack's `ff_controller` (Rust or Python) or L1. Only one planner may run at a time.
+There the lane changer is a planner and nothing else: `racestack.launch.py` starts only the lane changer, which publishes the present reference as a local path on `/behavior_strategy` (`ur_msgs/BehaviorStrategy`, 15 m from the car on, 50 Hz). Any controller that follows this topic drives it: the stack's `ff_controller` (Rust or Python) or L1. Only one planner may run at a time.
 The path has the speeds of the lanes. ff multiplies them with its own `speed_scale`, which the lane changer reads from `/ff/state`; for other controllers it plans with 1.0 (parameter `speed_scale`).
-Without the Obstacle map module it avoids nothing. If the planner stops, ff goes back to the raceline after 0.3 s and drives on without avoidance; L1 stops after 0.2 s.
+It reads the points of the Obstacle map module (`/obstacle_map/static` and `/obstacle_map/dynamic`), not its circles: the circle around a long object at a wall also covers free lanes. That map confirms and remembers obstacles by itself, so `obstacle_confirm` does not apply. Without it nothing is avoided (a warning says so); if it goes silent, its last obstacles are kept. Obstacles count from 8 m ahead of the rear axle (`avoidance.horizon`).
+ If the planner stops, ff goes back to the raceline after 0.3 s and drives on without avoidance; L1 stops after 0.2 s.
 Limit the speed to what the car can stop from within the distance at which obstacles are seen: known 6 m ahead, 4.7 m/s was fine and 9 m/s was not. `make_lanes` needs contourpy and matplotlib; the car image has neither, so lanes are made on a laptop and copied to the car.
 
 ## States
@@ -50,6 +51,7 @@ A request for the present target, for an unknown line, or without fresh odometry
 | `/lane_changer/request` | `std_msgs/Int8` | in: 0 raceline, 1..N lane |
 | `/obstacles/poses` (`obstacle_topic`) | `geometry_msgs/PoseArray` | in: obstacle centres, frame `map` |
 | `obstacle_circles_topic` (off by default) | `unicorn_mppi_msgs/ObstacleCircles` | in, instead of `obstacle_topic`: centres and diameters, frame `map` |
+| `obstacle_cloud_topics` (off by default) | `sensor_msgs/PointCloud2` | in, instead of both: occupied points of an obstacle map, frame `map`, x and y as float32 |
 | `/lane_changer/maneuver` | `std_msgs/String` | out, latched: `GENTLE`, `BRAKE`, `SWERVE`, `STOP`, or empty |
 | `/state_estimator/odom` (`odom_topic`) | `nav_msgs/Odometry` | in |
 | `/lane_changer/state` | `unicorn_mppi_msgs/LaneState` | out, 50 Hz |
@@ -85,7 +87,7 @@ Changing to a lane has to be short, going back to the raceline does not:
 - `TRANSITION`: fixed `transition.length` (2.5 m). It is made longer, up to `max_length`, only where the curvature would exceed `kappa_max` (1.0 1/m; the steering limit gives 1.2) and that of the two lines there. 
 - `RECOVERY`: the shortest length between `recovery_min_length` (4 m) and `recovery_max_length` (8 m) that keeps the curvature limit of the lanes and loses at most `recovery_speed_loss` of the speed; if none does, the best trade.
 
-Both start `lead_time` x speed ahead of the car, because the steering answers late, and both finish braking before the turn: a car that is too fast stays on its old line for up to `max_braking` first, and the speed never falls inside the turn. Braking and turning together made the rear slide. They use `grip_share` (0.8) of the raceline's a_y and a_dec.
+Both start `lead_time` x speed ahead of the car, because the steering answers late, and both finish braking before the turn: a car that is too fast stays on its old line for up to `max_braking` first, and the speed never falls inside the turn. Braking and turning together made the rear slide. They use `grip_share` (0.95) of the raceline's a_y and a_dec.
 The controller multiplies the speeds of a line with its speed scale. The node takes that scale from `/ff/state`, or from the parameter `speed_scale` for other controllers.
 
 `steering_use` (1.2) is the share of 0.38 rad (1.21 1/m) that `BRAKE` and `SWERVE` plan with, and it sets their shortest turn. Above 1.0 it assumes that the car turns tighter than the calculation; `cmd_gate` still cuts the command at 0.38 rad, so otherwise the car runs wide. It matters below about 1.9 m/s; faster than that the tyres are the limit. Gentle changes, keyboard changes and the way back to the raceline do not use it.
@@ -112,8 +114,8 @@ Smallest gap in m from the front bumper to a 0.30 m wide obstacle, on a straight
 | | 1 m/s | 2 m/s | 3 m/s | 4 m/s | 5 m/s |
 |---|---|---|---|---|---|
 | `GENTLE` | 0.9 | 1.1 | 1.6 | 2.4 | 3.0 |
-| `BRAKE` | - | - | 1.4 | - | - |
-| `SWERVE` | - | 0.7 | 1.2 | 1.7 | 2.3 |
+| `BRAKE` | 0.7 | 0.8 | 1.2 | 2.0 | 2.6 |
+| `SWERVE` | - | 0.7 | - | 1.7 | 2.3 |
 
 `obstacle_node` gives centres only: every obstacle is a circle of `obstacle_radius` (0.15 m). It reports the visible surface, so `obstacle_surface_offset` (0.12 m) is added away from the car. An obstacle counts after `obstacle_confirm` (2) messages. With `obstacle_circles_topic` set (`ObstacleCircles`) the diameters of the messages are used instead.
 It needs `maps/<map>/locest/curves.npz`. On a map without it use the simulator's ground truth: `obstacle_topic:=/sim/gt_obstacles/poses`. In the simulator, place obstacles with RViz *Publish Point* and start the bringup with `detect:=true`.

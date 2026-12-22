@@ -136,6 +136,21 @@ The simulator does not reach N1 and N2 any more:
 | ff (Rust), full raceline speed, 9.4 m/s | avoided, 0.03 m | **hit**: cannot stop within 6 m |
 | L1, full raceline speed, 9.3 and 6.8 m/s | **hit** | **hit** |
 
+## Full speed: `grip_share`, horizon and obstacle points
+
+At `speed_scale` 1.0 the car drove up to obstacles and stopped, at 0.5 it avoided them. The speed check rejected nearly every lane change: the raceline uses up to all of a_y, and a plan was allowed 0.8 of it, also in the bend the car was already in. Now `grip_share` is 0.95, the horizon on ur-racestack 8 m, and the obstacles are the points of the obstacle map instead of circles.
+
+Computed on `map_1222_2036` with an ideal car (no tyres, no controller), the obstacle points of a recording and one obstacle of 0.30 m at 15 places of the raceline; known as soon as it is inside the horizon.
+
+| | Before | Now |
+|---|---|---|
+| First decision at scale 0.5 and 0.75 | 28 `GENTLE`, 2 `BRAKE` | 30 `GENTLE` |
+| First decision at scale 1.0 | 14 `STOP`, 1 `BRAKE` | 9 `STOP`, 6 `BRAKE` |
+| Obstacle hit at scale 1.0 | 1 of 15 | 0 of 15 |
+| Smallest gap at scale 1.0 (without the hit) | 0.05 m | 0.12 m |
+
+The remaining `STOP`s last 0.1 to 1.6 s: the car brakes to about 2 m/s and then finds a lane. Accepting the speed of the present line up to the turn would leave fewer of them; `grip_share` above 1.0 would plan turns beyond the raceline's limit.
+
 ## Still open
 
 - The simulated tyres held up to 8 m/s^2 in the swerves. The car's tyres level off near 4.5 m/s^2, so distances for `SWERVE` are not valid for the car until they are measured.

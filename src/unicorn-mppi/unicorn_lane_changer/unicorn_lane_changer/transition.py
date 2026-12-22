@@ -19,7 +19,7 @@ class TransitionConfig:
     steering_use: float = 1.2   # share of STEERING_KAPPA for BRAKE and SWERVE; above 1 trusts the car to turn tighter
     lead_time: float = 0.12     # [s] the turn starts this far ahead: the steering cannot follow one that starts at the car
     max_braking: float = 5.0    # [m] driven on the old line first when the car is too fast for the turn
-    grip_share: float = 0.8     # of the a_y and a_dec of the raceline used while changing lines
+    grip_share: float = 0.95    # of the a_y and a_dec of the raceline used while changing lines
     recovery_min_length: float = 4.0    # [m]
     recovery_max_length: float = 8.0    # [m]
     recovery_speed_loss: float = 0.1    # accepted share of speed lost to the extra curvature
