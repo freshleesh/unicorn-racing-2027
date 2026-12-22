@@ -3,7 +3,7 @@
 A request is a line number: 0 the global raceline, 1..N a lane. Who decides on it (keyboard now, a
 detection based planner later) is not known here.
 """
-from unicorn_lane_changer.transition import Reference, TransitionConfig, plan
+from unicorn_lane_changer.transition import Reference, TransitionConfig, plan_change, plan_recovery
 
 GB_TRACK, TRANSITION, RECOVERY = 'GB_TRACK', 'TRANSITION', 'RECOVERY'
 GLOBAL_LINE = 0
@@ -42,19 +42,24 @@ class LaneStateMachine:
         """[m] The car's offset from the target line, + left."""
         return None if self.s is None else self.d - self.lanes.base.at(self.lanes.d[self.target], self.s)
 
-    def request(self, line):
-        """(accepted, reason)."""
+    def request(self, line, speed=0.0):
+        """(accepted, reason). `speed` [m/s] of the car decides how much it has to brake before the turn."""
         if not GLOBAL_LINE <= line <= self.lanes.count:
             return False, f'no line {line} (0 = global raceline, 1..{self.lanes.count})'
         if self.s is None:
             return False, 'no car position yet'
         if line == self.target:
             return False, f'already {self.state}'
-        self._set_reference(plan(self.lanes, self.reference, line, self.s, self.d, self.config))
+        if line == GLOBAL_LINE:
+            new = plan_recovery(self.lanes, self.reference, line, self.s, self.d, self.config)
+        else:
+            new = plan_change(self.lanes, self.reference, line, self.s, self.d, speed, self.config)
+        self._set_reference(new)
         self.target = line
         self.travelled = 0.0
         self.state = RECOVERY if line == GLOBAL_LINE else TRANSITION
-        return True, f'{self.state} over {self.reference.length:.1f} m'
+        return True, (f'{self.state} over {new.length - new.braking:.1f} m'
+                      + (f' after {new.braking:.1f} m of braking' if new.braking else ''))
 
     def update(self, s, d):
         """Called at every position; returns True when the state changed."""

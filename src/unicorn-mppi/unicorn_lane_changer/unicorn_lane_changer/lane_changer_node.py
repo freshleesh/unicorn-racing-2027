@@ -6,6 +6,7 @@ import numpy as np
 import rclpy
 from geometry_msgs.msg import Point
 from nav_msgs.msg import Odometry
+from rcl_interfaces.msg import SetParametersResult
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Int8
@@ -33,6 +34,8 @@ class LaneChanger(Node):
         defaults = TransitionConfig()
         config = TransitionConfig(**{k: p(f'transition.{k}', v) for k, v in vars(defaults).items()})
         self.machine = LaneStateMachine(self.lanes, config, p('arrive_error', 0.15))
+        self.config = config
+        self.add_on_set_parameters_callback(self.on_parameters)
         self.odom, self.index, self.sent = None, None, 0
 
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -50,6 +53,14 @@ class LaneChanger(Node):
         self.create_timer(1.0, self.publish_markers)
         self.create_timer(1.0 / rate, self.tick)
         self.get_logger().info(f'{name}: {self.lanes.count} lanes, raceline {self.lanes.base.length:.1f} m')
+
+    def on_parameters(self, parameters):
+        for q in parameters:
+            if q.name.startswith('transition.'):
+                if not q.value > 0.0:
+                    return SetParametersResult(successful=False, reason=f'{q.name} must be positive')
+                setattr(self.config, q.name.removeprefix('transition.'), float(q.value))
+        return SetParametersResult(successful=True)
 
     def on_odom(self, m):
         self.odom = m
@@ -84,7 +95,7 @@ class LaneChanger(Node):
         if self.machine.update(*position):
             self.get_logger().info(f'-> {self.machine.state}')
         before = self.machine.state
-        accepted, reason = self.machine.request(int(m.data))
+        accepted, reason = self.machine.request(int(m.data), abs(self.odom.twist.twist.linear.x))
         if accepted:
             self.get_logger().info(f'{before} -> {reason} (target {m.data})')
             self.publish_reference()

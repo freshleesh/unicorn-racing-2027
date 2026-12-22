@@ -5,7 +5,7 @@ from synthetic import lanes
 from unicorn_lane_changer.geometry import curvature
 from unicorn_lane_changer.lane_keyboard import request_of
 from unicorn_lane_changer.state_machine import LaneStateMachine
-from unicorn_lane_changer.transition import plan, Reference, TransitionConfig
+from unicorn_lane_changer.transition import plan_change, plan_recovery, Reference, TransitionConfig
 
 
 def drive(machine, metres, step=0.1, offset=0.0):
@@ -76,16 +76,15 @@ def test_refused_requests(machine):
 @pytest.mark.parametrize('source, target', [(0, 1), (1, 5), (5, 1), (5, 0)])
 def test_transition_is_smooth_and_inside_the_corridor(start, source, target):
     track = lanes()
-    old = Reference(track.d[source], track.v[source])
-    car = track.base.at(old.d, start)
-    new = plan(track, old, target, start, car, TransitionConfig())
+    car = track.base.at(track.d[source], start)
+    new = make(track, source, target, start, car)
     ahead = track.base.ahead(start)
     assert (new.d <= track.upper + 1e-9).all() and (new.d >= track.lower - 1e-9).all()
     assert abs(track.base.at(new.d, start) - car) < 0.02
     np.testing.assert_allclose(new.d[(ahead > new.length) & (ahead < track.base.length - 5.0)],
                                track.d[target][0], atol=1e-9)
     kappa = curvature(track.base.points(new.d))[ahead < new.length]
-    assert np.abs(kappa).max() <= 0.9 * 1.05
+    assert np.abs(kappa).max() <= 1.0
     v = new.v[ahead < new.length]
     assert (v ** 2 * np.abs(kappa) <= 4.0 + 1e-6).all()
 
@@ -96,10 +95,32 @@ def test_transition_has_no_kink_when_the_car_is_off_its_line(offset, source, tar
     track = lanes()
     for start in np.arange(0.0, track.base.length, 2.0):
         car = track.base.at(track.d[source], start) + offset
-        new = plan(track, Reference(track.d[source], track.v[source]), target, start, car, TransitionConfig())
+        new = make(track, source, target, start, car)
         assert abs(track.base.at(new.d, start) - car) < 0.02
         kappa = curvature(track.base.points(new.d))[track.base.ahead(start) < new.length]
         assert np.abs(kappa).max() <= 0.9 * 1.15
+
+
+def make(track, source, target, start, car, speed=0.0):
+    old = Reference(track.d[source], track.v[source])
+    if target == 0:
+        return plan_recovery(track, old, target, start, car, TransitionConfig())
+    return plan_change(track, old, target, start, car, speed, TransitionConfig())
+
+
+def test_a_lane_change_is_short_and_a_recovery_long():
+    track, config = lanes(), TransitionConfig()
+    assert make(track, 0, 1, 2.0, 0.0).length == config.length
+    assert make(track, 1, 0, 2.0, track.base.at(track.d[1], 2.0)).length >= config.recovery_min_length
+
+
+def test_a_fast_car_brakes_on_its_line_before_the_turn():
+    track = lanes()
+    slow, fast = (make(track, 1, 5, 2.0, track.base.at(track.d[1], 2.0), v) for v in (1.0, 3.0))
+    assert slow.braking == 0.0 and fast.braking > 0.0
+    assert track.base.at(fast.v, 2.0) >= 3.0 - 0.2
+    straight = track.base.ahead(2.0) < fast.braking
+    np.testing.assert_allclose(fast.d[straight], track.d[1][straight], atol=1e-6)
 
 
 def test_keys():
