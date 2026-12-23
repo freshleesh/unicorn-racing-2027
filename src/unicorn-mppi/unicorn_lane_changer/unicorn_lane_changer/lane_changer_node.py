@@ -18,7 +18,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 from unicorn_lane_changer.avoidance import AvoidanceConfig, ObstacleMemory
 from unicorn_lane_changer.lane_set import LaneSet
 from unicorn_lane_changer.local_path import path_columns, stations_ahead
-from unicorn_lane_changer.obstacle_points import Sightings, circles, cloud_xy
+from unicorn_lane_changer.obstacle_points import Sightings, circles, cloud_xy, widen
 from unicorn_lane_changer.state_machine import LaneStateMachine
 from unicorn_lane_changer.transition import TransitionConfig
 from unicorn_speed_fit.apply import RESET_TOPIC, TOPIC
@@ -69,6 +69,7 @@ class LaneChanger(Node):
         # clouds of an obstacle map that confirms and remembers by itself
         clouds = [c for c in p('obstacle_cloud_topics', ['']) if c]
         self.clouds, self.cloud_time = {}, None
+        self.min_radius = p('obstacle_min_radius', 0.17)    # [m] of an object in the clouds
         # the cloud that keeps obstacles unseen, and the topic that says which ones the lidar hits now
         self.kept_cloud, visible = p('kept_cloud_topic', ''), p('visible_topic', '')
         self.sightings, self.visible_time = Sightings(0.5 * self.lanes.base.length), -math.inf
@@ -174,8 +175,9 @@ class LaneChanger(Node):
     def cloud_obstacles(self):
         """Obstacles of the clouds; those the map only remembers from the last lap wait until they are seen."""
         known = time.monotonic() - self.visible_time < 1.0
-        return [o for name, found in self.clouds.items()
-                for o in (self.sightings.filter(found) if known and name == self.kept_cloud else found)]
+        found = [o for name, all_ in self.clouds.items()
+                 for o in (self.sightings.filter(all_) if known and name == self.kept_cloud else all_)]
+        return widen(found, self.min_radius, self.lanes.field)
 
     def check_clouds(self):
         if self.cloud_time is None:

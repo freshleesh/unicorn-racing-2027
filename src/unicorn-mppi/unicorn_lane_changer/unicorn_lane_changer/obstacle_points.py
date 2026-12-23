@@ -25,6 +25,32 @@ def circles(points, cell=0.1):
     return [(float(x), float(y), float(r)) for (x, y), r in zip(centre, radius)]
 
 
+def widen(found, radius, to_wall, wall=0.1, link=0.2):
+    """`found` (x, y, radius) with every object smaller than `radius` replaced by one circle of `radius` [m].
+
+    The lidar sees only part of a far object. Circles up to `link` [m] apart are one object. Those nearer than `wall`
+    to a wall (`to_wall`: points -> distance) stay as they are, or walls seen a little off would close narrow places."""
+    if not found or radius <= 0.0:
+        return found
+    all_ = np.asarray(found, float)
+    inside = to_wall(all_[:, :2]) >= wall
+    out, rest = [tuple(c) for c in all_[~inside].tolist()], all_[inside]
+    while len(rest):
+        member = np.zeros(len(rest), bool)
+        new = np.arange(len(rest)) == 0
+        while new.any():
+            member |= new
+            apart = np.hypot(*(rest[:, None, :2] - rest[None, new, :2]).transpose(2, 0, 1))
+            new = (apart <= link).any(axis=1) & ~member
+        group, rest = rest[member], rest[~member]
+        centre = (group[:, :2].min(axis=0) + group[:, :2].max(axis=0)) / 2.0
+        if (np.hypot(*(group[:, :2] - centre).T) + group[:, 2]).max() < radius:
+            out.append((float(centre[0]), float(centre[1]), radius))
+        else:
+            out += [tuple(c) for c in group.tolist()]
+    return out
+
+
 class Sightings:
     """Which obstacles of a map that remembers them the lidar has seen on this lap.
 

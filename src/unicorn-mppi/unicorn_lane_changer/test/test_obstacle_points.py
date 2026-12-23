@@ -3,7 +3,7 @@ import pytest
 from synthetic import lanes
 
 from unicorn_lane_changer.avoidance import FREE, SLOW, AvoidanceConfig, Planner, _Window
-from unicorn_lane_changer.obstacle_points import Sightings, circles, cloud_xy
+from unicorn_lane_changer.obstacle_points import Sightings, circles, cloud_xy, widen
 from unicorn_lane_changer.transition import Reference, TransitionConfig
 
 
@@ -56,6 +56,22 @@ def test_clearance_is_exact_wherever_it_matters(s):
     assert near.any()
     np.testing.assert_allclose(found[near], full[near])
     assert (found[~near] >= config.roomy_margin).all()
+
+
+def test_a_small_object_gets_the_least_radius_once():
+    far = lambda q: np.full(len(q), 1.0)  # noqa: E731
+    front = [(1.0, y, 0.03) for y in (-0.1, 0.0, 0.1)]
+    assert widen(front, 0.17, far) == [(1.0, 0.0, 0.17)]
+    # two objects, each on its own
+    assert len(widen(front + [(2.0, 0.0, 0.0)], 0.17, far)) == 2
+    long = [(x, 0.0, 0.03) for x in np.arange(0.0, 1.0, 0.1)]
+    assert sorted(widen(long, 0.17, far)) == sorted(long)
+    assert widen(front, 0.0, far) == front and widen([], 0.17, far) == []
+
+
+def test_points_at_a_wall_are_not_widened():
+    found = [(0.05, 0.0, 0.01), (0.5, 0.0, 0.01)]
+    assert widen(found, 0.17, lambda q: q[:, 0]) == [(0.05, 0.0, 0.01), (0.5, 0.0, 0.17)]
 
 
 def test_an_obstacle_remembered_from_the_last_lap_waits_until_it_is_seen():
