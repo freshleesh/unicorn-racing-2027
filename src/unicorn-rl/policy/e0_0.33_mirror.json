@@ -1,0 +1,32 @@
+{
+  "format": "rl_racing.policy_export",
+  "version": 2,
+  "feature_norm": true,
+  "log_std_min": -5.0,
+  "log_std_max": 2.0,
+  "weights": "policy_ema",
+  "action": "expected",
+  "steer_residual_enabled": true,
+  "constants": {
+    "spec_hash": "e56397646719",
+    "obs_dim": 455,
+    "b_kappa": 0.4,
+    "a_max": 9.51,
+    "delta_max": 0.4189,
+    "wheelbase": 0.33
+  },
+  "source": {
+    "checkpoint": "/workspace/build/train/e0_0.33_mirror/sac/checkpoints/agent_final.pt",
+    "checkpoint_sha256": "33c5daaca66cd0f32816a372c8f4a9214b92b39bee04e729376b3a0405833ae6",
+    "train_map": "ifac_0824_mapping_3",
+    "seed": 102,
+    "stop_reason": "adr+extra",
+    "total_steps": 72500,
+    "reward_e0_m": 0.33,
+    "git": "{\"commit\": null, \"dirty\": null, \"error\": \"Command '['git', 'rev-parse', 'HEAD']' returned non-zero exit status 128.\"}",
+    "car_yaml_sha256": "db1e0679fe49cc23105fe106443dfe402dd1fd8c0966e9a3f1e02f2c0c44d709",
+    "finetune": "",
+    "selection": null
+  },
+  "self_check_max_abs_du": 0.0
+}

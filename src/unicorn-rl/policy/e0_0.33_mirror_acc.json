@@ -1,0 +1,32 @@
+{
+  "format": "rl_racing.policy_export",
+  "version": 2,
+  "feature_norm": true,
+  "log_std_min": -5.0,
+  "log_std_max": 2.0,
+  "weights": "policy_ema",
+  "action": "expected",
+  "steer_residual_enabled": true,
+  "constants": {
+    "spec_hash": "e56397646719",
+    "obs_dim": 455,
+    "b_kappa": 0.4,
+    "a_max": 9.51,
+    "delta_max": 0.4189,
+    "wheelbase": 0.33
+  },
+  "source": {
+    "checkpoint": "/workspace/build/train/e0_0.33_mirror_acc/sac/checkpoints/agent_final.pt",
+    "checkpoint_sha256": "3a76d5ac16c021298546a2e7275659be32df6e944a6d6c81cbdcc01eaeec3008",
+    "train_map": "ifac_0824_mapping_3",
+    "seed": 102,
+    "stop_reason": "adr+extra",
+    "total_steps": 20001,
+    "reward_e0_m": 0.33,
+    "git": "{\"commit\": null, \"dirty\": null, \"error\": \"Command '['git', 'rev-parse', 'HEAD']' returned non-zero exit status 128.\"}",
+    "car_yaml_sha256": "db1e0679fe49cc23105fe106443dfe402dd1fd8c0966e9a3f1e02f2c0c44d709",
+    "finetune": "{\"mode\": \"full\", \"base_weights\": \"policy_ema\", \"carried\": [\"critic_1\", \"critic_2\", \"target_critic_1\", \"target_critic_2\", \"critic_optimizer\", \"observation_preprocessor\", \"state_preprocessor\", \"log_alpha\", \"alpha_optimizer\"], \"trainable_params\": 183556, \"actor_lr\": 0.0001, \"log_alpha\": [-7.6694, -7.3906], \"init_from\": \"/workspace/build/train/e0_0.33_mirror/sac/checkpoints/agent_final.pt\", \"base_meta\": \"/workspace/build/train/e0_0.33_mirror/meta.json\", \"base_map\": \"ifac_0824_mapping_3\", \"base_timestamp\": \"2026-12-17T07:04:39.618146+00:00\", \"base_git\": {\"commit\": null, \"dirty\": null, \"error\": \"Command '['git', 'rev-parse', 'HEAD']' returned non-zero exit status 128.\"}, \"inherited\": [\"reward_form\", \"reward_e0_m\", \"w_d\", \"c\", \"c0\", \"lambda_t_steer\", \"actor_feature_norm\", \"mu_penalty\", \"n_step\"]}",
+    "selection": null
+  },
+  "self_check_max_abs_du": 0.0
+}

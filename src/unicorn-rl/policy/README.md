@@ -1,8 +1,9 @@
 # policy
 
 Exported policies, one file per policy: `<name>.pt` and its `<name>.json`. `policy:=<name>` (launch argument,
-manager profile `rl`) picks one; the default is `e0_0.33`. Files here are not in git: export them on the server with
-rl-racing `scripts/tools/export_policy.py` (commands in `../README.md`) and copy them to the car.
+manager profile `rl`) picks one; the default is `e0_0.33`. Files here are not in git by default (`.gitignore`): export them on the server with
+rl-racing `scripts/tools/export_policy.py` (commands in `../README.md`) and copy them to the car. Exception: `e0_0.33_mirror` and
+`e0_0.33_mirror_acc` were added with `git add -f` (about 750 KB each) so they can be pulled onto a laptop that is not on the PC's network.
 
 | Name | Sweep config | Meaning | Validation (900 runs, sweep `main`, 2026-12) |
 |---|---|---|---|
